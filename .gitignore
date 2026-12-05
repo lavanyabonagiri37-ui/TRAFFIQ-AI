@@ -1,29 +1,14 @@
 .env
 .env.*
 !.env.example
+backend/.env
 
 __pycache__/
-*.pyc
+*.py[cod]
 venv/
 .venv/
 
 node_modules/
 
-*.pt
-*.pth
-*.onnx
-*.h5
-*.keras
-
 .DS_Store
 Thumbs.db
-# Large demonstration videos
-results/*.avi
-results/*.mp4
-
-# Large annotated videos
-backend/annotated_videos/
-
-# Large dataset
-datasets/METR-LA.csv
-results/vehicle_tracking/
