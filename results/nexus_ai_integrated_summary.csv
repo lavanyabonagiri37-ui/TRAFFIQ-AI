@@ -1,0 +1,7 @@
+Metric,Value
+Frames analyzed,346.0
+Total vehicle detections,987.0
+Average vehicles per frame,2.852601156069364
+Peak vehicles in one frame,14.0
+High-density frames,28.0
+LSTM forecast MAE,2.3879116666666675

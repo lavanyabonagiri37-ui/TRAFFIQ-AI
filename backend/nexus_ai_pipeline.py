@@ -1,0 +1,682 @@
+
+"""
+NEXUS AI - Integrated vehicle detection + road-wise signal timing simulation.
+This is a separate runner; it does not modify vehicle_detection.py.
+"""
+
+import json
+from urllib.request import Request, urlopen
+from urllib.error import URLError, HTTPError
+from pathlib import Path
+from math import floor
+
+import cv2
+import numpy as np
+from ultralytics import YOLO
+
+
+BACKEND_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = BACKEND_DIR.parent
+
+MODEL_PATH = PROJECT_DIR / "models" / "vehicle_detection_best.pt"
+
+VIDEO_PATH = (
+    PROJECT_DIR / "results" / "vehicle_tracking"
+    / "19166359-uhd_3840_2160_24fps.avi"
+)
+
+CONFIDENCE = 0.15
+IMAGE_SIZE = 1920
+
+VEHICLE_CLASSES = {
+    "bicycle",
+    "bus",
+    "car",
+    "motorcycle",
+    "truck"
+}
+
+
+# Provisional road zones (normalized coordinates).
+ZONE_POLYGONS = {
+    "Road A - Left approach": [
+        (0.00, 0.47), (0.18, 0.51), (0.40, 0.57),
+        (0.62, 0.63), (0.76, 0.66), (0.79, 0.71),
+        (0.63, 0.69), (0.40, 0.63), (0.18, 0.58),
+        (0.00, 0.55),
+    ],
+
+    "Road B - Right approach": [
+        (0.78, 0.66), (0.84, 0.68), (1.00, 0.73),
+        (1.00, 0.84), (0.86, 0.78), (0.76, 0.73),
+    ],
+
+    "Road C - North approach": [
+        (0.77, 0.00), (0.86, 0.00), (0.84, 0.36),
+        (0.83, 0.49), (0.82, 0.58), (0.78, 0.65),
+        (0.74, 0.63), (0.77, 0.54), (0.78, 0.40),
+    ],
+}
+
+
+# Signal simulation settings.
+# These timings are simulated, not field-ready traffic control.
+CYCLE_SECONDS = 90
+CLEARANCE_SECONDS = 15
+MIN_GREEN_SECONDS = 10
+MAX_GREEN_SECONDS = 60
+
+
+def density_label(avg_count):
+    if avg_count <= 5:
+        return "LOW"
+    if avg_count <= 15:
+        return "MODERATE"
+    return "HIGH"
+
+
+def suggest_green_times(demand):
+    roads = list(demand)
+    green_budget = CYCLE_SECONDS - CLEARANCE_SECONDS
+
+    if not roads or green_budget < len(roads) * MIN_GREEN_SECONDS:
+        raise ValueError("Invalid roads or cycle settings.")
+
+    greens = {
+        road: MIN_GREEN_SECONDS
+        for road in roads
+    }
+
+    remaining = green_budget - sum(greens.values())
+
+    total = sum(max(0.0, value) for value in demand.values())
+
+    if total == 0:
+        weights = {
+            road: 1 / len(roads)
+            for road in roads
+        }
+    else:
+        weights = {
+            road: max(0.0, demand[road]) / total
+            for road in roads
+        }
+
+    raw = {
+        road: remaining * weights[road]
+        for road in roads
+    }
+
+    whole = {
+        road: floor(raw[road])
+        for road in roads
+    }
+
+    for road in roads:
+        greens[road] += whole[road]
+
+    leftover = green_budget - sum(greens.values())
+
+    for road in sorted(
+        roads,
+        key=lambda road: raw[road] - whole[road],
+        reverse=True
+    )[:leftover]:
+        greens[road] += 1
+
+    for road in roads:
+        greens[road] = min(
+            greens[road],
+            MAX_GREEN_SECONDS
+        )
+
+    remaining = green_budget - sum(greens.values())
+
+    while remaining > 0:
+        eligible = [
+            road for road in roads
+            if greens[road] < MAX_GREEN_SECONDS
+        ]
+
+        if not eligible:
+            break
+
+        chosen = max(
+            eligible,
+            key=lambda road: demand[road]
+        )
+
+        greens[chosen] += 1
+        remaining -= 1
+
+    return greens
+
+
+def upload_analysis(payload):
+    url = "http://127.0.0.1:8000/api/vehicle-analysis"
+
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+
+    try:
+        with urlopen(request, timeout=15) as response:
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+            print("\nDashboard upload successful!")
+            print("Backend response:", result)
+
+    except HTTPError as error:
+        print(f"\nUpload failed: HTTP {error.code}")
+        print(
+            error.read().decode(
+                "utf-8",
+                errors="replace"
+            )
+        )
+
+    except URLError as error:
+        print("\nCannot connect to backend.")
+        print("Make sure FastAPI is running on port 8000.")
+        print(error)
+
+
+UPLOAD_CONFIDENCE = 0.30
+
+# BGR box colors per vehicle class for clear visual distinction on annotated video.
+CLASS_BOX_COLORS = {
+    "car": (246, 120, 54),         # blue-indigo
+    "motorcycle": (80, 180, 255),  # amber-orange
+    "bus": (232, 197, 54),         # cyan
+    "truck": (255, 140, 155),      # purple-pink
+    "bicycle": (160, 214, 57),     # green
+}
+
+
+def analyze_video_file(
+    video_path: Path,
+    video_name: str | None = None,
+    model: YOLO | None = None,
+    source: str = "uploaded_video",
+    max_sampled_frames: int = 40,
+    annotated_output_path: Path | None = None,
+) -> dict:
+    """Run headless YOLO tracking & detection on an uploaded video and optionally write annotated WebM."""
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(f"Model missing: {MODEL_PATH}")
+
+    target_path = Path(video_path)
+    if not target_path.exists():
+        raise FileNotFoundError(f"Video missing: {target_path}")
+
+    yolo_model = model if model is not None else YOLO(str(MODEL_PATH))
+    # Reset ByteTrack predictor state so each uploaded video tracks independently from ID 1.
+    yolo_model.predictor = None
+
+    cap = cv2.VideoCapture(str(target_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video: {target_path}")
+
+    writer = None
+    try:
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 24.0)
+        if src_fps <= 0 or src_fps > 120:
+            src_fps = 24.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+
+        if width <= 0 or height <= 0:
+            raise RuntimeError("Video has invalid frame dimensions.")
+
+        stride = (
+            max(1, total_frames // max_sampled_frames)
+            if total_frames > max_sampled_frames
+            else 1
+        )
+        infer_size = min(IMAGE_SIZE, 1280)
+
+        out_w, out_h = width, height
+        if out_w > 960:
+            scale = 960.0 / out_w
+            out_w = 960
+            out_h = max(2, int(round(height * scale)))
+        out_w -= out_w % 2
+        out_h -= out_h % 2
+
+        if annotated_output_path is not None:
+            annotated_output_path = Path(annotated_output_path)
+            annotated_output_path.parent.mkdir(parents=True, exist_ok=True)
+            out_fps = max(1.0, min(30.0, src_fps / stride))
+            writer = cv2.VideoWriter(
+                str(annotated_output_path),
+                cv2.VideoWriter_fourcc(*"VP80"),
+                out_fps,
+                (out_w, out_h),
+            )
+            if not writer.isOpened():
+                writer.release()
+                writer = None
+
+        class_counts: dict[str, int] = {}
+        track_classes: dict[int, str] = {}
+        frame_timeline: list[dict] = []
+        total_detections = 0
+        max_in_frame = 0
+        frames_processed = 0
+        frame_idx = 0
+
+        while True:
+            if frame_idx % stride != 0:
+                if not cap.grab():
+                    break
+                frame_idx += 1
+                continue
+
+            ok, frame = cap.read()
+            if not ok:
+                break
+
+            frame_idx += 1
+            frames_processed += 1
+
+            results = yolo_model.track(
+                frame,
+                tracker="bytetrack.yaml",
+                persist=True,
+                imgsz=infer_size,
+                conf=UPLOAD_CONFIDENCE,
+                iou=0.50,
+                verbose=False,
+            )
+
+            frame_detections = 0
+            annotated = frame.copy() if writer is not None else None
+
+            for result in results:
+                if result.boxes is None:
+                    continue
+
+                boxes = result.boxes
+                track_ids = (
+                    boxes.id.int().tolist()
+                    if boxes.id is not None
+                    else [None] * len(boxes)
+                )
+
+                for box, track_id in zip(boxes, track_ids):
+                    class_id = int(box.cls[0])
+                    if isinstance(yolo_model.names, dict):
+                        raw_name = yolo_model.names.get(class_id)
+                    elif 0 <= class_id < len(yolo_model.names):
+                        raw_name = yolo_model.names[class_id]
+                    else:
+                        raw_name = None
+
+                    if not raw_name:
+                        continue
+
+                    label = str(raw_name).strip().lower()
+                    if label not in VEHICLE_CLASSES:
+                        continue
+
+                    frame_detections += 1
+                    total_detections += 1
+                    class_counts[label] = class_counts.get(label, 0) + 1
+
+                    if track_id is not None:
+                        track_classes[int(track_id)] = label
+
+                    if annotated is not None:
+                        x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
+                        conf_val = float(box.conf[0])
+                        color = CLASS_BOX_COLORS.get(label, (246, 120, 54))
+                        thickness = max(2, width // 640)
+                        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, thickness)
+
+                        tag = (
+                            f"#{track_id} {label} {conf_val:.2f}"
+                            if track_id is not None
+                            else f"{label} {conf_val:.2f}"
+                        )
+                        font_scale = max(0.5, width / 1800.0)
+                        (tw, th), baseline = cv2.getTextSize(
+                            tag, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2
+                        )
+                        text_y = max(y1, th + 10)
+                        cv2.rectangle(
+                            annotated,
+                            (x1, text_y - th - 8),
+                            (x1 + tw + 10, text_y + baseline - 2),
+                            color,
+                            -1,
+                        )
+                        cv2.putText(
+                            annotated,
+                            tag,
+                            (x1 + 5, text_y - 4),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            font_scale,
+                            (255, 255, 255),
+                            2,
+                            cv2.LINE_AA,
+                        )
+
+            if annotated is not None and writer is not None:
+                hud = (
+                    f"Frame: {frame_idx} | In frame: {frame_detections} | "
+                    f"Tracked unique: {len(track_classes)}"
+                )
+                hud_scale = max(0.6, width / 1600.0)
+                (hw, hh), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, hud_scale, 2)
+                cv2.rectangle(annotated, (14, 14), (28 + hw, 30 + hh), (15, 27, 45), -1)
+                cv2.putText(
+                    annotated,
+                    hud,
+                    (20, 22 + hh),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    hud_scale,
+                    (232, 197, 54),
+                    2,
+                    cv2.LINE_AA,
+                )
+                if (out_w, out_h) != (width, height):
+                    annotated = cv2.resize(annotated, (out_w, out_h))
+                writer.write(annotated)
+
+            max_in_frame = max(max_in_frame, frame_detections)
+            frame_timeline.append(
+                {
+                    "frame": frame_idx,
+                    "time_seconds": round((frame_idx - 1) / src_fps, 2),
+                    "count": frame_detections,
+                }
+            )
+    finally:
+        cap.release()
+        if writer is not None:
+            writer.release()
+
+    if frames_processed == 0:
+        raise RuntimeError("No video frames could be read from the uploaded file.")
+
+    unique_class_counts: dict[str, int] = {}
+    for cls_label in track_classes.values():
+        unique_class_counts[cls_label] = unique_class_counts.get(cls_label, 0) + 1
+
+    avg_per_frame = total_detections / frames_processed
+    estimated_green = min(CYCLE_SECONDS - CLEARANCE_SECONDS, MAX_GREEN_SECONDS)
+
+    return {
+        "source": source,
+        "video_name": video_name or target_path.name,
+        "frames_processed": frames_processed,
+        "total_video_frames": total_frames if total_frames > 0 else frames_processed,
+        "frame_stride": stride,
+        "confidence_threshold": UPLOAD_CONFIDENCE,
+        "total_detections": total_detections,
+        "unique_vehicles": len(track_classes) if track_classes else None,
+        "unique_class_counts": unique_class_counts if track_classes else None,
+        "class_counts": class_counts,
+        "frame_timeline": frame_timeline,
+        "annotated_video_ready": writer is not None,
+        "road_segmentation_available": False,
+        "scene_mode": "single_road_estimate",
+        "cycle_seconds": CYCLE_SECONDS,
+        "clearance_seconds": CLEARANCE_SECONDS,
+        "roads": [
+            {
+                "road": "Uploaded video scene (single-road estimate)",
+                "average_count": round(avg_per_frame, 2),
+                "max_count": max_in_frame,
+                "density": density_label(avg_per_frame),
+                "green_seconds": estimated_green,
+            }
+        ],
+    }
+
+
+def run():
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Model missing: {MODEL_PATH}"
+        )
+
+    if not VIDEO_PATH.exists():
+        raise FileNotFoundError(
+            f"Video missing: {VIDEO_PATH}"
+        )
+
+    model = YOLO(str(MODEL_PATH))
+
+    cap = cv2.VideoCapture(str(VIDEO_PATH))
+
+    if not cap.isOpened():
+        raise RuntimeError(
+            f"Could not open video: {VIDEO_PATH}"
+        )
+
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+    zones = {
+        name: np.array(
+            [
+                [int(x * width), int(y * height)]
+                for x, y in points
+            ],
+            dtype=np.int32
+        )
+        for name, points in ZONE_POLYGONS.items()
+    }
+
+    sums = {
+        name: 0
+        for name in zones
+    }
+
+    maxima = {
+        name: 0
+        for name in zones
+    }
+
+    frames = 0
+
+    print("NEXUS AI: detection -> road demand -> signal timing")
+    print("Press Q in the video window to stop early.")
+
+    while True:
+        ok, frame = cap.read()
+
+        if not ok:
+            break
+
+        frames += 1
+
+        results = model.predict(
+            frame,
+            imgsz=IMAGE_SIZE,
+            conf=CONFIDENCE,
+            iou=0.50,
+            verbose=False
+        )
+
+        counts = {
+            name: 0
+            for name in zones
+        }
+
+        for result in results:
+            if result.boxes is None:
+                continue
+
+            for box in result.boxes:
+                class_id = int(box.cls[0])
+                label = str(model.names[class_id]).lower()
+
+                if label not in VEHICLE_CLASSES:
+                    continue
+
+                x1, y1, x2, y2 = map(
+                    int,
+                    box.xyxy[0].tolist()
+                )
+
+                cx = (x1 + x2) // 2
+                cy = (y1 + y2) // 2
+
+                for road, polygon in zones.items():
+                    inside = cv2.pointPolygonTest(
+                        polygon,
+                        (float(cx), float(cy)),
+                        False
+                    )
+
+                    if inside >= 0:
+                        counts[road] += 1
+                        break
+
+                cv2.rectangle(
+                    frame,
+                    (x1, y1),
+                    (x2, y2),
+                    (0, 255, 0),
+                    2
+                )
+
+                cv2.putText(
+                    frame,
+                    label,
+                    (x1, max(20, y1 - 6)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (0, 255, 0),
+                    2
+                )
+
+        for road, polygon in zones.items():
+            cv2.polylines(
+                frame,
+                [polygon],
+                True,
+                (255, 0, 0),
+                3
+            )
+
+            sums[road] += counts[road]
+            maxima[road] = max(
+                maxima[road],
+                counts[road]
+            )
+
+        y = 45
+
+        for road, count in counts.items():
+            cv2.putText(
+                frame,
+                f"{road}: {count} | {density_label(count)}",
+                (20, y),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (0, 255, 255),
+                2
+            )
+
+            y += 40
+
+        display_frame = cv2.resize(
+            frame,
+            (1280, 720)
+        )
+
+        cv2.imshow(
+            "NEXUS AI - Integrated pipeline",
+            display_frame
+        )
+
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+    if frames == 0:
+        raise RuntimeError(
+            "No video frames were processed."
+        )
+
+    averages = {
+        road: sums[road] / frames
+        for road in zones
+    }
+
+    green = suggest_green_times(averages)
+
+    print("\n=== AUTOMATIC ROAD DEMAND ===")
+    print(f"Frames processed: {frames}")
+
+    for road in zones:
+        print(
+            f"{road}: avg {averages[road]:.2f} vehicles/frame; "
+            f"max {maxima[road]}; "
+            f"density {density_label(averages[road])}"
+        )
+
+    print("\n=== SIGNAL TIMING SIMULATION ===")
+    print(
+        f"Cycle: {CYCLE_SECONDS}s | "
+        f"clearance: {CLEARANCE_SECONDS}s"
+    )
+
+    for road in zones:
+        print(
+            f"{road}: suggested green "
+            f"{green[road]} seconds"
+        )
+
+    print(
+        f"Total green: {sum(green.values())} seconds"
+    )
+
+    print(
+        "Prototype only: validate detections, zone boundaries, "
+        "and timing before real-world use."
+    )
+
+    # Prepare actual YOLO results for the dashboard.
+    payload = {
+        "source": "processed_video",
+        "video_name": VIDEO_PATH.name,
+        "frames_processed": frames,
+        "cycle_seconds": CYCLE_SECONDS,
+        "clearance_seconds": CLEARANCE_SECONDS,
+        "roads": [
+            {
+                "road": road,
+                "average_count": round(
+                    averages[road],
+                    2
+                ),
+                "max_count": maxima[road],
+                "density": density_label(
+                    averages[road]
+                ),
+                "green_seconds": green[road]
+            }
+            for road in zones
+        ]
+    }
+
+    # Upload the completed analysis to FastAPI.
+    upload_analysis(payload)
+
+
+if __name__ == "__main__":
+    run()

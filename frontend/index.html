@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEXUS AI | Traffic Intelligence</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">N</div>
+        <div>
+          <strong>NEXUS AI</strong>
+          <span>TRAFFIC INTELLIGENCE</span>
+        </div>
+      </div>
+
+      <div class="sidebar-label">WORKSPACE</div>
+      <div class="sidebar-note">
+        <span class="live-dot"></span> Andhra Pradesh workspace
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="side-mini">
+          <span class="mini-icon">⌖</span>
+          <div>
+            <b>Location-based</b>
+            <small>TomTom live traffic &amp; history</small>
+          </div>
+        </div>
+        <div class="side-mini">
+          <span class="mini-icon">◈</span>
+          <div>
+            <b>AI powered</b>
+            <small>YOLO processed video analytics</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">NEXUS AI <span>Student project</span></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">TRAFFIC INTELLIGENCE PLATFORM</div>
+          <h1>Traffic workspace</h1>
+          <p>Analyze live road speeds, historical trends, YOLO video detections, and location insights.</p>
+        </div>
+        <div class="top-status" id="backendStatusBadge">
+          <span class="live-dot" id="backendStatusDot"></span>
+          <span id="connectionStatus">Checking backend…</span>
+        </div>
+      </header>
+
+      <nav class="workflow-tabs" aria-label="Traffic workflow tabs">
+        <button type="button" class="tab active" data-tab="location">
+          <span class="tab-num">01</span>
+          <span><b>Location</b><small>Select a road or junction</small></span>
+        </button>
+        <button type="button" class="tab" data-tab="traffic">
+          <span class="tab-num">02</span>
+          <span><b>Traffic Results</b><small>Live speed &amp; history</small></span>
+        </button>
+        <button type="button" class="tab" data-tab="video">
+          <span class="tab-num">03</span>
+          <span><b>Video Analysis</b><small>Uploaded video &amp; YOLO</small></span>
+        </button>
+        <button type="button" class="tab" data-tab="overview">
+          <span class="tab-num">04</span>
+          <span><b>Location Overview</b><small>Combined report</small></span>
+        </button>
+      </nav>
+
+      <!-- TAB 1: SELECT LOCATION -->
+      <section class="page active" id="page-location">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">STEP 01 / LOCATION</div>
+            <h2>Select your location</h2>
+            <p>Search within Andhra Pradesh, click the map, or use your device location.</p>
+          </div>
+          <span class="step-pill">Location first</span>
+        </div>
+
+        <div class="location-layout">
+          <section class="panel location-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Choose location</h3>
+                <p>Search for a city, road, or junction in Andhra Pradesh.</p>
+              </div>
+              <span class="icon-chip">⌖</span>
+            </div>
+
+            <div class="search-row">
+              <input id="placeSearch" type="search" placeholder="Search Vijayawada, NH16, Benz Circle..."
+                autocomplete="off" />
+              <button type="button" id="searchButton" class="primary">Search</button>
+            </div>
+            <button type="button" id="currentLocationButton" class="secondary current-btn">⌖ Use Current
+              Location</button>
+
+            <div id="locationMessage" class="banner hidden" role="status"></div>
+            <div id="searchResults" class="search-results"></div>
+
+            <div class="selected-location">
+              <div class="selected-pin">⌖</div>
+              <div>
+                <small>SELECTED LOCATION</small>
+                <strong id="selectedPlace">No location selected</strong>
+                <span id="selectedCoordinates">Choose a location on the map or search above</span>
+              </div>
+            </div>
+
+            <div class="map-wrap">
+              <div id="map"></div>
+              <div class="map-caption">
+                <span class="live-dot"></span> Andhra Pradesh map <span>•</span> Click map to select
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button type="button" id="locationContinue" class="primary wide" disabled>
+                Continue to Traffic Results <span>→</span>
+              </button>
+            </div>
+            <p class="muted tiny">Location permission is used only when you click “Use Current Location”.</p>
+          </section>
+
+          <aside class="panel guidance-panel">
+            <div class="eyebrow">WORKFLOW GUIDE</div>
+            <h3>Start with a location</h3>
+            <p>Your selected coordinates stay saved across tab switches and page refreshes.</p>
+            <div class="guide-step active" data-guide="location">
+              <span>1</span>
+              <div><b>Select location</b><small>Search, map click, or GPS</small></div>
+            </div>
+            <div class="guide-step" data-guide="traffic">
+              <span>2</span>
+              <div><b>Review traffic</b><small>Live TomTom speed &amp; history</small></div>
+            </div>
+            <div class="guide-step" data-guide="video">
+              <span>3</span>
+              <div><b>Analyze video</b><small>YOLO road density results</small></div>
+            </div>
+            <div class="guide-step" data-guide="overview">
+              <span>4</span>
+              <div><b>View overview</b><small>Final combined report</small></div>
+            </div>
+            <div class="notice">
+              <b>Data integrity</b>
+              <p>Unavailable fields are labeled unavailable. No sample traffic speeds or vehicle counts are fabricated.
+              </p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: TRAFFIC RESULTS -->
+      <section class="page" id="page-traffic">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">STEP 02 / TRAFFIC</div>
+            <h2>Traffic results</h2>
+            <p>Live traffic flow, historical readings, and short-term trend for your selected coordinates.</p>
+          </div>
+          <button type="button" id="refreshTraffic" class="secondary">↻ Refresh traffic</button>
+        </div>
+
+        <div class="selected-strip">
+          <span class="pin-small">⌖</span>
+          <div>
+            <small>SELECTED LOCATION</small>
+            <b id="trafficPlace">No location selected</b>
+          </div>
+          <span class="strip-coords" id="trafficCoords">—</span>
+        </div>
+
+        <div id="trafficStatusBanner" class="banner hidden" role="status"></div>
+
+        <div class="metric-grid">
+          <article class="metric-card">
+            <div class="metric-top"><span>Current speed</span><span class="metric-icon blue">↗</span></div>
+            <div class="metric-value" id="currentSpeed">— <small>km/h</small></div>
+            <div class="metric-foot" id="speedNote">Select a location to query traffic speed</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Free-flow speed</span><span class="metric-icon cyan">⇢</span></div>
+            <div class="metric-value" id="freeFlowSpeed">— <small>km/h</small></div>
+            <div class="metric-foot">Expected speed without congestion</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Speed ratio</span><span class="metric-icon purple">%</span></div>
+            <div class="metric-value" id="speedRatio">—</div>
+            <div class="metric-foot">Current speed relative to free flow</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Congestion</span><span class="metric-icon amber">≋</span></div>
+            <div class="metric-value" id="congestionLevel">—</div>
+            <div class="metric-foot" id="trafficUpdated">No update yet</div>
+          </article>
+        </div>
+
+        <div class="chart-grid">
+          <article class="panel chart-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Speed comparison</h3>
+                <p>Current speed vs. free-flow speed</p>
+              </div>
+              <span class="chart-tag">km/h</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="speedChart"></canvas>
+              <div id="speedChartEmpty" class="chart-empty-overlay">Select a location to load traffic data.</div>
+            </div>
+          </article>
+
+          <article class="panel chart-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Traffic speed history</h3>
+                <p id="historySubtitle">Saved readings from your backend database</p>
+              </div>
+              <span class="chart-tag" id="historyCountTag">0 readings</span>
+            </div>
+            <div class="chart-canvas-wrap">
+              <canvas id="historyChart"></canvas>
+              <div id="historyChartEmpty" class="chart-empty-overlay">No historical readings saved for this location
+                yet.</div>
+            </div>
+            <div id="historyStatusBanner" class="banner small-banner hidden" role="status"></div>
+            <div id="historyList" class="history-list hidden"></div>
+          </article>
+        </div>
+
+        <div class="panel traffic-insight">
+          <div class="insight-icon">✦</div>
+          <div>
+            <h3>Traffic insight</h3>
+            <p id="trafficInsight">Choose a location to generate a traffic insight from returned API data.</p>
+          </div>
+        </div>
+
+        <div class="panel forecast-panel" id="forecastPanel">
+          <div class="panel-title">
+            <div>
+              <h3>Short-term speed forecast</h3>
+              <p>Linear trend from recent saved backend readings (5 &amp; 10 min ahead)</p>
+            </div>
+            <span class="chart-tag" id="forecastStatusTag">Waiting</span>
+          </div>
+          <div id="forecastBody" class="forecast-body">Select a location to check forecast availability.</div>
+        </div>
+
+        <div class="panel data-note">
+          <b>Vehicle volume</b>
+          <span id="volumeNote">TomTom speed endpoints do not provide vehicle counts. Genuine counts appear only when a
+            verified source provides them.</span>
+        </div>
+
+        <div class="action-row between">
+          <button type="button" class="secondary" data-goto="location">← Change location</button>
+          <button type="button" class="primary" data-goto="video">Continue to Video Analysis →</button>
+        </div>
+      </section>
+
+      <!-- TAB 3: VIDEO ANALYSIS -->
+      <section class="page" id="page-video">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">STEP 03 / VIDEO ANALYSIS</div>
+            <h2>Upload &amp; analyze video</h2>
+            <p>Preview a local road video and inspect genuine YOLO vehicle-density results.</p>
+          </div>
+          <span class="step-pill">Uploaded video • not live camera</span>
+        </div>
+
+        <div id="videoIntegrationNotice" class="banner info">
+          Checking backend video-analysis capabilities…
+        </div>
+
+        <div class="video-layout">
+          <section class="panel upload-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Road video</h3>
+                <p>Select an MP4, AVI, or MOV file for local preview or backend upload.</p>
+              </div>
+              <span class="icon-chip">▣</span>
+            </div>
+
+            <label class="dropzone" id="dropzone" for="videoFile">
+              <span class="upload-icon">↑</span>
+              <b>Drop your video here or browse</b>
+              <small>MP4 / AVI / MOV • Uploaded-video workflow (not live camera)</small>
+              <input id="videoFile" type="file"
+                accept="video/mp4,video/avi,video/x-msvideo,video/quicktime,.mp4,.avi,.mov" />
+            </label>
+
+            <div id="videoSelected" class="file-selected hidden">
+              <span class="file-icon">▶</span>
+              <div>
+                <b id="videoFilename">video.mp4</b>
+                <small id="videoFilesize">—</small>
+              </div>
+              <button type="button" id="removeVideo" class="icon-button" aria-label="Remove video">×</button>
+            </div>
+
+            <video id="videoPreview" class="video-preview hidden" controls></video>
+
+            <div id="annotatedPlayerWrap" class="annotated-wrap hidden">
+              <div class="annotated-head">
+                <span class="live-dot"></span>
+                <b>YOLO Detected Feed (Bounding Boxes &amp; Track IDs)</b>
+                <button type="button" id="toggleSourceVideo" class="secondary small">View original</button>
+              </div>
+              <video id="annotatedVideo" class="video-preview" controls playsinline></video>
+              <div class="video-step-bar">
+                <button type="button" id="stepBackVideo" class="step-btn" title="Step back 1 second">←</button>
+                <button type="button" id="playPauseAnnotated" class="secondary small">Play / Pause</button>
+                <button type="button" id="stepForwardVideo" class="step-btn" title="Step forward 1 second">→</button>
+              </div>
+            </div>
+
+            <div class="upload-progress hidden" id="uploadProgress">
+              <div class="progress-label">
+                <span id="progressText">Checking upload endpoint…</span>
+                <b id="progressPercent">0%</b>
+              </div>
+              <div class="progress-track"><span id="progressBar"></span></div>
+            </div>
+
+            <button type="button" id="analyzeVideoButton" class="primary wide" disabled>
+              Upload &amp; Analyze Video
+            </button>
+            <div id="videoMessage" class="message">No video selected.</div>
+          </section>
+
+          <section class="panel video-results-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Analysis results</h3>
+                <p id="videoMeta">Upload a road video and click Upload &amp; Analyze Video to run YOLO.</p>
+              </div>
+              <button type="button" id="refreshVideo" class="secondary small">↻ Load latest saved</button>
+            </div>
+
+            <div class="video-result-stats">
+              <div>
+                <small>Frames processed</small>
+                <b id="framesProcessed">—</b>
+              </div>
+              <div>
+                <small id="totalDetectionsLabel">Video detections</small>
+                <b id="totalDetections">—</b>
+              </div>
+              <div>
+                <small>Road segments</small>
+                <b id="roadSegments">—</b>
+              </div>
+            </div>
+
+            <div class="chart-area">
+              <h4>Vehicle count over video timeline</h4>
+              <div class="chart-canvas-wrap small-chart">
+                <canvas id="vehicleTimelineChart"></canvas>
+                <div id="vehicleTimelineEmpty" class="chart-empty-overlay">
+                  Frame-by-frame vehicle count timeline will appear after YOLO analyzes your video.
+                </div>
+              </div>
+            </div>
+
+            <div class="chart-area">
+              <div class="class-head-row">
+                <h4>Detected vehicle classes</h4>
+                <span class="chart-tag" id="uniqueCountBadge">Count: —</span>
+              </div>
+              <div id="classCountList" class="class-count-list hidden"></div>
+              <div class="chart-canvas-wrap small-chart">
+                <canvas id="vehicleChart"></canvas>
+                <div id="vehicleChartEmpty" class="chart-empty-overlay">
+                  Vehicle class breakdown unavailable
+                </div>
+              </div>
+            </div>
+
+            <div class="chart-area">
+              <h4>Road-wise vehicle density &amp; simulated signal timing</h4>
+              <div id="roadResults" class="road-results">
+                <div class="empty-state">No analysis run for the current video yet.</div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="action-row between">
+          <button type="button" class="secondary" data-goto="traffic">← Traffic Results</button>
+          <button type="button" class="primary" data-goto="overview">Continue to Location Overview →</button>
+        </div>
+      </section>
+
+      <!-- TAB 4: LOCATION OVERVIEW -->
+      <section class="page" id="page-overview">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">STEP 04 / FINAL REPORT</div>
+            <h2>Location overview</h2>
+            <p>Combined summary of selected location, traffic flow, history, and YOLO video analysis.</p>
+          </div>
+          <button type="button" id="exportReport" class="secondary">↓ Export summary</button>
+        </div>
+
+        <div class="overview-location panel">
+          <div class="overview-pin">⌖</div>
+          <div>
+            <small>ANALYSIS LOCATION</small>
+            <h3 id="overviewPlace">No location selected</h3>
+            <p id="overviewCoords">Coordinates will appear here.</p>
+          </div>
+          <span class="report-badge">NEXUS REPORT</span>
+        </div>
+
+        <div class="metric-grid overview-metrics">
+          <article class="metric-card">
+            <div class="metric-top"><span>Current speed</span><span class="metric-icon blue">↗</span></div>
+            <div class="metric-value" id="overviewSpeed">—</div>
+            <div class="metric-foot" id="overviewFreeFlow">Free-flow: —</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Congestion</span><span class="metric-icon amber">≋</span></div>
+            <div class="metric-value" id="overviewCongestion">—</div>
+            <div class="metric-foot" id="overviewRatio">Speed ratio: —</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span id="overviewVehiclesLabel">Avg vehicles / frame</span><span
+                class="metric-icon cyan">▣</span></div>
+            <div class="metric-value" id="overviewVehicles">—</div>
+            <div class="metric-foot" id="overviewRoadCount">Road segments: —</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Frames analyzed</span><span class="metric-icon purple">▤</span></div>
+            <div class="metric-value" id="overviewFrames">—</div>
+            <div class="metric-foot" id="overviewVideoName">Video: —</div>
+          </article>
+        </div>
+
+        <div class="chart-grid">
+          <article class="panel chart-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Combined traffic &amp; video summary</h3>
+                <p>Synchronized from your active session state</p>
+              </div>
+            </div>
+            <p class="summary-text" id="finalSummary">Select a location and load traffic data to create your report.</p>
+            <div class="overview-subblocks">
+              <div class="subblock">
+                <small>TRAFFIC INSIGHT &amp; HISTORY</small>
+                <p id="overviewHistorySummary">No historical readings loaded yet.</p>
+              </div>
+              <div class="subblock">
+                <small>YOLO VIDEO ANALYSIS (PROCESSED CLIP)</small>
+                <p id="overviewVideoSummary">No saved video analysis loaded yet.</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="panel chart-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Selected point</h3>
+                <p>Location on Andhra Pradesh map</p>
+              </div>
+            </div>
+            <div id="overviewMap"></div>
+          </article>
+        </div>
+
+        <div class="panel report-data">
+          <h3>Data availability</h3>
+          <div class="availability-row"><span>Traffic flow API (TomTom via FastAPI)</span><b
+              id="reportTrafficStatus">Not loaded</b></div>
+          <div class="availability-row"><span>Traffic speed history (SQLite)</span><b id="reportHistoryStatus">Not
+              loaded</b></div>
+          <div class="availability-row"><span>Short-term speed forecast</span><b id="reportForecastStatus">Not
+              loaded</b></div>
+          <div class="availability-row"><span>Saved YOLO video analysis</span><b id="reportVideoStatus">Not loaded</b>
+          </div>
+          <div class="availability-row"><span>Direct browser video upload endpoint</span><b
+              id="reportUploadStatus">Checking…</b></div>
+          <div class="availability-row"><span>Vehicle class breakdown / live camera count</span><b
+              id="reportVolumeStatus">Unavailable unless returned by backend</b></div>
+        </div>
+
+        <div class="action-row between">
+          <button type="button" class="secondary" data-goto="video">← Video Analysis</button>
+          <button type="button" id="startNewAnalysis" class="primary" data-goto="location">Start new analysis ↻</button>
+        </div>
+      </section>
+
+      <footer>
+        © NEXUS AI Traffic Intelligence
+        <span>Research &amp; academic project</span>
+      </footer>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="app.js"></script>
+</body>
+
+</html>

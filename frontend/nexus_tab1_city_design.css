@@ -1,0 +1,150 @@
+/* Tab 1 City Live Traffic layout */
+.nx-hide{display:none!important}
+.nx-location{display:grid;grid-template-columns:minmax(220px,1fr) auto;gap:14px;align-items:center;margin:18px 0 12px;padding:17px 20px;background:#0d1b2c;border:1px solid #203851;border-radius:15px}
+.nx-location-title{display:flex;flex-direction:column;gap:4px}.nx-location-title small,.nx-side-card>small{font-size:10px;letter-spacing:1.5px;font-weight:800;color:#5bd9e8}.nx-location-title strong{font-size:17px;color:#eaf5ff}.nx-location-title span{font-size:12px;color:#93abc4}
+.nx-current{border:1px solid #2d7890;background:#12384a;color:#9af1ff;border-radius:10px;padding:12px 16px;font-weight:700;cursor:pointer;white-space:nowrap}.nx-current:hover{background:#194b60}.nx-current:disabled{opacity:.6}
+.nx-location .search{grid-column:1/-1;margin:0;display:flex;gap:8px}.nx-location .search input{flex:1;min-width:0}.nx-location .results{grid-column:1/-1;position:relative;z-index:20}
+.nx-tabs{display:flex;gap:7px;width:max-content;max-width:100%;overflow:auto;margin:0 0 20px;padding:7px;background:#0d1b2c;border:1px solid #203851;border-radius:14px}.nx-tab{display:flex;gap:10px;align-items:center;border:1px solid transparent;background:transparent;color:#9db4cd;padding:12px 17px;border-radius:10px;font-weight:700;white-space:nowrap;cursor:pointer}.nx-tab.active{background:#193653;border-color:#315a7d;color:#f4faff}.nx-tab:hover:not(.active){background:#14283d}
+main[data-nx-view="city"] .nx-original-metrics{display:none!important}
+main[data-nx-view="city"] .grid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px}
+main[data-nx-view="city"] .map-card{min-width:0;min-height:520px}
+main[data-nx-view="city"] #map{min-height:450px}
+main[data-nx-view="city"] .insights{display:none!important}
+.nx-city-side{display:flex;flex-direction:column;gap:14px;min-width:0}
+.nx-side-card{background:#0d1b2c;border:1px solid #203851;border-radius:15px;padding:18px;color:#eaf5ff}
+.nx-side-card h3{font-size:18px;margin:10px 0 6px;color:#f2f8ff}.nx-side-card p{font-size:12px;line-height:1.55;color:#92aac4;margin:6px 0 12px;overflow-wrap:anywhere}
+.nx-side-stat{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #20354b;padding:12px 0 0;margin-top:10px;font-size:12px;color:#9ab2ca}.nx-side-stat b{color:#e9f6ff;text-align:right}
+.nx-volume-chart{height:95px;display:flex;align-items:flex-end;gap:8px;padding:12px 8px 4px;border-bottom:1px solid #29425b;margin:12px 0;background:linear-gradient(180deg,rgba(45,198,220,.04),transparent)}
+.nx-volume-chart span{flex:1;border-radius:4px 4px 0 0;background:linear-gradient(180deg,#49d6e9,#177aab);height:20%;opacity:.75}
+.nx-volume-chart span:nth-child(2){height:38%}.nx-volume-chart span:nth-child(3){height:30%}.nx-volume-chart span:nth-child(4){height:56%}.nx-volume-chart span:nth-child(5){height:44%}.nx-volume-chart span:nth-child(6){height:72%}.nx-volume-chart span:nth-child(7){height:52%}.nx-volume-chart span:nth-child(8){height:84%}
+.nx-data-note{display:block;font-size:10px;color:#5e7995;line-height:1.4}
+main[data-nx-view="ops"] .grid{grid-template-columns:minmax(0,1.5fr) minmax(290px,.8fr)}
+main[data-nx-view="ops"] .nx-city-side{display:none!important}
+main[data-nx-view="ops"] .metrics{display:grid!important}
+main[data-nx-view="ops"] .feature-grid{display:grid!important}
+main[data-nx-view="camera"] .grid,main[data-nx-view="camera"] .metrics,main[data-nx-view="camera"] .feature-grid,main[data-nx-view="camera"] footer{display:none!important}
+main[data-nx-view="camera"] .nx-city-side{display:none!important}
+@media(max-width:900px){.nx-location{grid-template-columns:1fr}.nx-location .search,.nx-location .results{grid-column:1}.nx-current{justify-self:start}main[data-nx-view="city"] .grid,main[data-nx-view="ops"] .grid{grid-template-columns:1fr}main[data-nx-view="city"] #map{min-height:360px}}
+/* NEXUS AI - Dark navy dashboard theme */
+
+body,
+.shell,
+main {
+    background: #07111f !important;
+    color: #eaf2ff !important;
+}
+
+.sidebar {
+    background: #050d18 !important;
+    color: #eaf2ff !important;
+    border-right: 1px solid #1c3049;
+}
+
+.metrics article,
+.map-card,
+.insights,
+.feature-card,
+#forecastPanel,
+#signalPanel,
+#nexusTabsV2,
+.nexus-tab-content,
+.nexus-panel {
+    background: #0d1b2d !important;
+    color: #eaf2ff !important;
+    border: 1px solid #20364f !important;
+    box-shadow: none !important;
+}
+
+h1, h2, h3, h4,
+.metrics h2,
+.feature-heading h3 {
+    color: #eaf2ff !important;
+}
+
+p,
+header p,
+.panel-head p,
+.metrics p {
+    color: #9bb2ce !important;
+}
+
+.search,
+.search input,
+.feature-select {
+    background: #091627 !important;
+    color: #eaf2ff !important;
+    border-color: #263e59 !important;
+}
+
+.search input::placeholder {
+    color: #7890ad !important;
+}
+
+.forecast-item,
+.optimizer-result,
+.api-note,
+.recommend {
+    background: #13263c !important;
+    color: #dceaff !important;
+    border-color: #263e59 !important;
+}
+
+.nav.active {
+    background: #142943 !important;
+    color: #ffffff !important;
+}
+
+.primary,
+.search button {
+    background: #2864e8 !important;
+    color: #ffffff !important;
+}
+
+.primary:hover,
+.search button:hover {
+    background: #3978ff !important;
+}
+
+.reset {
+    background: #13263c !important;
+    color: #dceaff !important;
+    border-color: #263e59 !important;
+}
+
+footer {
+    color: #7890ad !important;
+}
+
+/* Tab navigation styling */
+#nexusTabsV2 button,
+#nexusTabsV2 .tab,
+#nexusTabsV2 .nexus-tab {
+    background: #0d1b2d !important;
+    color: #a9bfd9 !important;
+    border: 1px solid #20364f !important;
+}
+
+#nexusTabsV2 button.active,
+#nexusTabsV2 .active,
+#nexusTabsV2 button[aria-selected="true"] {
+    background: #183653 !important;
+    color: #ffffff !important;
+    border-color: #32618a !important;
+}
+
+/* Keep the map visible */
+#map {
+    border: 1px solid #20364f !important;
+}
+
+/* Search result dropdown */
+.results,
+.result {
+    background: #0d1b2d !important;
+    color: #eaf2ff !important;
+    border-color: #20364f !important;
+}
+
+.result:hover {
+    background: #183653 !important;
+}

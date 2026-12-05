@@ -1,0 +1,385 @@
+/* NEXUS AI fresh frontend. Configure endpoints below to match your existing FastAPI backend. */
+(() => {
+  "use strict";
+
+  const API_BASE = "http://127.0.0.1:8000";
+  const ENDPOINTS = {
+    traffic: "/api/traffic",
+    history: "/api/traffic/history",
+    latestVideo: "/api/vehicle-analysis/latest",
+    // IMPORTANT: set this to the upload route actually implemented by your backend.
+    videoUpload: "/api/vehicle-analysis/upload"
+  };
+
+  const AP_BOUNDS = [[12.55, 76.75], [19.15, 84.85]];
+  const AP_CENTER = [16.5, 80.6];
+  // Keep selected location and current tab if the browser unexpectedly reloads.
+  const STORAGE_KEY = "nexusTrafficDashboardState_v2";
+  let savedState = {};
+  try { savedState = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "{}"); } catch {}
+  const state = { location: savedState.location || null, traffic: savedState.traffic || null, history: [], video: null, videoFile: null };
+  let activeTab = savedState.activeTab || "location";
+  function persistUiState() {
+    try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ location: state.location, activeTab, traffic: state.traffic })); } catch {}
+  }
+  const $ = id => document.getElementById(id);
+  let map, marker, overviewMap, overviewMarker;
+  let speedChart, historyChart, vehicleChart;
+
+  const setText = (id, value) => { const el = $(id); if (el) el.textContent = value ?? "—"; };
+  const fmt = (value, digits=1) => Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : "—";
+  const apiUrl = path => `${API_BASE}${path}`;
+
+  function switchTab(name) {
+    activeTab = name; persistUiState();
+    document.querySelectorAll(".tab").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === name));
+    document.querySelectorAll(".page").forEach(page => page.classList.toggle("active", page.id === `page-${name}`));
+    if (name === "traffic") setTimeout(() => map?.invalidateSize(), 120);
+    if (name === "overview") {
+      renderOverview();
+      setTimeout(() => overviewMap?.invalidateSize(), 120);
+    }
+  }
+  document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.tab)));
+  document.querySelectorAll("[data-goto]").forEach(btn => btn.addEventListener("click", () => switchTab(btn.dataset.goto)));
+
+  async function checkBackend() {
+    try {
+      const r = await fetch(apiUrl(ENDPOINTS.traffic), { method: "OPTIONS" });
+      setText("connectionStatus", r.ok ? "Backend reachable" : "Backend configured");
+    } catch { setText("connectionStatus", "Backend not reachable"); }
+  }
+
+  function insideAP(lat, lon) {
+    return lat >= AP_BOUNDS[0][0] && lat <= AP_BOUNDS[1][0] && lon >= AP_BOUNDS[0][1] && lon <= AP_BOUNDS[1][1];
+  }
+
+  function initMaps() {
+    if (!window.L) { setText("connectionStatus", "Map library unavailable"); return; }
+    map = L.map("map", { zoomControl: true, maxBounds: AP_BOUNDS, maxBoundsViscosity: .75 }).setView(AP_CENTER, 7);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+    map.on("click", async e => {
+      if (!insideAP(e.latlng.lat, e.latlng.lng)) return showMessage("Please select a point inside Andhra Pradesh.", "videoMessage");
+      const name = await reverseGeocode(e.latlng.lat, e.latlng.lng);
+      chooseLocation(e.latlng.lat, e.latlng.lng, name, true);
+    });
+    overviewMap = L.map("overviewMap", { zoomControl: true, attributionControl: false }).setView(AP_CENTER, 7);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(overviewMap);
+  }
+
+  async function reverseGeocode(lat, lon) {
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}`;
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("Reverse geocoding unavailable");
+      const data = await response.json();
+      const a = data.address || {};
+      return a.road || a.suburb || a.neighbourhood || a.city || a.town || a.village || data.name || data.display_name || "Selected location";
+    } catch { return `Location (${lat.toFixed(4)}, ${lon.toFixed(4)})`; }
+  }
+
+  function chooseLocation(lat, lon, name, autoTraffic=false) {
+    state.location = { lat, lon, name }; persistUiState();
+    setText("selectedPlace", name);
+    setText("selectedCoordinates", `${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+    setText("trafficPlace", name);
+    setText("trafficCoords", `${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+    setText("overviewPlace", name);
+    setText("overviewCoords", `${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+    $("placeSearch").value = name;
+    $("locationContinue").disabled = false;
+    if (marker) marker.remove();
+    marker = L.marker([lat, lon]).addTo(map).bindPopup(`<b>${escapeHtml(name)}</b><br>${lat.toFixed(5)}, ${lon.toFixed(5)}`).openPopup();
+    map.setView([lat, lon], 14);
+    if (overviewMarker) overviewMarker.remove();
+    overviewMarker = L.marker([lat, lon]).addTo(overviewMap).bindPopup(escapeHtml(name));
+    overviewMap.setView([lat, lon], 13);
+    if (autoTraffic) {
+      switchTab("traffic");
+      loadTraffic();
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  }
+
+  async function searchPlaces() {
+    const query = $("placeSearch").value.trim();
+    const results = $("searchResults");
+    results.replaceChildren();
+    if (!query) return;
+    $("searchButton").disabled = true;
+    const hint = document.createElement("div"); hint.className = "chart-empty"; hint.textContent = "Searching Andhra Pradesh..."; results.appendChild(hint);
+    try {
+      const url = new URL("https://nominatim.openstreetmap.org/search");
+      url.search = new URLSearchParams({ q: `${query}, Andhra Pradesh, India`, format: "jsonv2", limit: "6", viewbox: "76.75,19.15,84.85,12.55", bounded: "1" });
+      const r = await fetch(url); if (!r.ok) throw new Error("Search service unavailable");
+      const data = await r.json(); results.replaceChildren();
+      if (!data.length) { const empty=document.createElement("div");empty.className="chart-empty";empty.textContent="No Andhra Pradesh results found. Try a nearby town or road.";results.appendChild(empty);return; }
+      data.forEach(item => {
+        const b = document.createElement("button"); b.type="button"; b.className="search-result"; b.textContent=item.display_name;
+        b.addEventListener("click", () => { results.replaceChildren(); chooseLocation(Number(item.lat), Number(item.lon), item.display_name, true); });
+        results.appendChild(b);
+      });
+    } catch(e) { results.replaceChildren(); const err=document.createElement("div");err.className="chart-empty";err.textContent=`Search unavailable: ${e.message}`;results.appendChild(err); }
+    finally { $("searchButton").disabled=false; }
+  }
+  $("searchButton").addEventListener("click", searchPlaces);
+  $("placeSearch").addEventListener("keydown", e => { if(e.key==="Enter") searchPlaces(); });
+
+  $("currentLocationButton").addEventListener("click", () => {
+    if (!navigator.geolocation) return alert("Your browser does not support location access.");
+    const button=$("currentLocationButton"); button.disabled=true; button.textContent="Getting current location…";
+    navigator.geolocation.getCurrentPosition(async p => {
+      const {latitude:lat,longitude:lon}=p.coords;
+      button.disabled=false;button.textContent="⌖ Use Current Location";
+      if(!insideAP(lat,lon)) return alert("Your current location is outside Andhra Pradesh. Search for an AP location instead.");
+      const name=await reverseGeocode(lat,lon);
+      chooseLocation(lat,lon,name,true);
+    }, err => {
+      button.disabled=false;button.textContent="⌖ Use Current Location";
+      alert(err.code===1 ? "Please allow location permission in your browser." : "Unable to get your location. Try searching for a place.");
+    }, {enableHighAccuracy:true,timeout:15000,maximumAge:30000});
+  });
+  $("locationContinue").addEventListener("click", () => {
+    if(!state.location) return;
+    switchTab("traffic");
+    loadTraffic();
+  });
+
+  function renderTrafficData(data) {
+    if (!data) return;
+    const current=Number(data.current_speed), free=Number(data.free_flow_speed);
+    const ratio=data.speed_ratio!=null?Number(data.speed_ratio):(free>0?current/free:NaN);
+    if(Number.isFinite(current)) $("currentSpeed").innerHTML=`${fmt(current,0)} <small>km/h</small>`; else setText("currentSpeed","—");
+    if(Number.isFinite(free)) $("freeFlowSpeed").innerHTML=`${fmt(free,0)} <small>km/h</small>`; else setText("freeFlowSpeed","—");
+    setText("speedRatio",Number.isFinite(ratio)?`${fmt(ratio*100,0)}%`:"—");
+    const congestion=data.congestion||deriveCongestion(ratio);
+    setText("congestionLevel",congestion);
+    setText("trafficUpdated",data.source?`Source: ${data.source}`:"Traffic response received");
+    setText("speedNote",Number.isFinite(ratio)?`${fmt(ratio*100,0)}% of free-flow speed`:"Current traffic speed");
+    setText("trafficInsight",makeInsight(current,free,ratio,congestion));
+    updateVehicleVolumeNote(data);
+    $("speedChartEmpty").classList.add("hidden"); drawSpeedChart(current,free);
+    renderOverview();
+    setText("reportTrafficStatus","Loaded");
+  }
+
+  function updateVehicleVolumeNote(trafficData=state.traffic) {
+    const video=state.video||{};
+    const roads=Array.isArray(video.roads)?video.roads:[];
+    const count=video.total_detections??video.vehicle_count;
+    if(trafficData && trafficData.vehicle_volume!=null) {
+      setText("volumeNote",`Traffic source volume: ${trafficData.vehicle_volume} (source: ${trafficData.volume_source||trafficData.source||"API"})`);
+    } else if(count!=null && Number.isFinite(Number(count))) {
+      setText("volumeNote",`YOLO video detections: ${fmt(Number(count),0)} vehicles in the analyzed clip. This is video-based, not live traffic volume.`);
+    } else if(roads.length) {
+      const sum=roads.reduce((total,road)=>total+(Number(road.average_count)||0),0);
+      setText("volumeNote",`YOLO road analysis: ${fmt(sum,1)} average vehicle detections across ${roads.length} road segment(s). This is video-based, not live traffic volume.`);
+    } else {
+      setText("volumeNote","Vehicle volume will appear after a YOLO video analysis is loaded. TomTom traffic speed does not provide vehicle counts.");
+    }
+  }
+
+  async function loadTraffic() {
+    if(!state.location) { switchTab("location"); return; }
+    if (!state.traffic) setText("trafficInsight","Fetching traffic data for the selected coordinates…");
+    try {
+      const response=await fetch(apiUrl(ENDPOINTS.traffic),{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({latitude:state.location.lat,longitude:state.location.lon})
+      });
+      const data=await response.json();
+      if(!response.ok) throw new Error(data.detail||`Traffic API returned HTTP ${response.status}`);
+      state.traffic=data; persistUiState();
+      renderTrafficData(data);
+      await loadHistory();
+    } catch(e) {
+      if (state.traffic) {
+        setText("trafficInsight",`Showing the last successful traffic reading. Refresh failed: ${e.message}`);
+        setText("reportTrafficStatus","Showing saved data");
+      } else {
+        setText("trafficInsight",`Traffic data unavailable: ${e.message}`);
+        setText("reportTrafficStatus","Unavailable");
+      }
+      showMessage(e.message,"videoMessage");
+    }
+  }
+
+  function deriveCongestion(ratio) {
+    if(!Number.isFinite(ratio)) return "Unavailable";
+    if(ratio>=.8) return "Low";
+    if(ratio>=.5) return "Moderate";
+    return "High";
+  }
+  function makeInsight(current,free,ratio,congestion) {
+    if(!Number.isFinite(current)||!Number.isFinite(free)) return "Traffic values were not returned by the connected API.";
+    if(Number.isFinite(ratio)&&ratio>=.8) return `Traffic is moving near free-flow conditions (${fmt(current,0)} km/h of ${fmt(free,0)} km/h). Congestion is ${congestion}.`;
+    if(Number.isFinite(ratio)&&ratio>=.5) return `Traffic is moving below free-flow speed (${fmt(current,0)} km/h compared with ${fmt(free,0)} km/h). Congestion is ${congestion}.`;
+    return `Traffic speed is substantially below free-flow conditions (${fmt(current,0)} km/h compared with ${fmt(free,0)} km/h). Congestion is ${congestion}.`;
+  }
+
+  function drawSpeedChart(current,free) {
+    if(!window.Chart)return;
+    const values=[current,free];
+    if(speedChart) {
+      speedChart.data.datasets[0].data=values;
+      speedChart.update("none");
+      return;
+    }
+    speedChart=new Chart($("speedChart"),{type:"bar",data:{labels:["Current speed","Free-flow speed"],datasets:[{data:values,backgroundColor:["#3678f6","#36c5e8"],borderRadius:8,maxBarThickness:48}]},options:chartOptions("km/h")});
+  }
+  async function loadHistory() {
+    try {
+      const url=apiUrl(ENDPOINTS.history);
+      const r=await fetch(url,{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({latitude:state.location.lat,longitude:state.location.lon})
+      });
+      if(!r.ok)throw new Error(`History endpoint returned HTTP ${r.status}`);
+      const data=await r.json();
+      const rows=Array.isArray(data)?data:(data.history||data.readings||data.items||data.data||[]);
+      state.history=rows;
+      const labels=rows.map(x=>x.created_at||x.timestamp||x.time||"").slice(-20);
+      const values=rows.map(x=>Number(x.current_speed??x.speed)).filter(Number.isFinite).slice(-20);
+      if(values.length&&window.Chart){
+        $("historyChartEmpty").classList.add("hidden");
+        const chartLabels=labels.slice(-values.length).map(t=>{const d=new Date(t);return isNaN(d)?t:d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});});
+        if(historyChart) {
+          historyChart.data.labels=chartLabels;
+          historyChart.data.datasets[0].data=values;
+          historyChart.update("none");
+        } else {
+          historyChart=new Chart($("historyChart"),{type:"line",data:{labels:chartLabels,datasets:[{label:"Speed",data:values,borderColor:"#36c5e8",backgroundColor:"#36c5e822",fill:true,tension:.35,pointRadius:2}]},options:chartOptions("km/h")});
+        }
+      } else {
+        if(historyChart) { historyChart.destroy(); historyChart=null; }
+        $("historyChartEmpty").classList.remove("hidden");
+      }
+    } catch { $("historyChartEmpty").classList.remove("hidden"); }
+  }
+  function chartOptions(label) {
+    return {responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{enabled:true}},scales:{x:{ticks:{color:"#7891ae",font:{size:10}},grid:{color:"#1b2e43"}},y:{beginAtZero:true,title:{display:!!label,text:label,color:"#7891ae"},ticks:{color:"#7891ae",font:{size:10}},grid:{color:"#1b2e43"}}}};
+  }
+  $("refreshTraffic").addEventListener("click",loadTraffic);
+
+  function showMessage(text,id="videoMessage") { const el=$(id); if(el)el.textContent=text; }
+  const fileInput=$("videoFile");
+  fileInput.addEventListener("change",()=>selectVideo(fileInput.files[0]));
+  $("dropzone").addEventListener("dragover",e=>{e.preventDefault();$("dropzone").style.borderColor="#4d91ff";});
+  $("dropzone").addEventListener("dragleave",()=>{$("dropzone").style.borderColor="";});
+  $("dropzone").addEventListener("drop",e=>{e.preventDefault();$("dropzone").style.borderColor="";selectVideo(e.dataTransfer.files[0]);});
+  function selectVideo(file) {
+    if(!file)return;
+    const allowed=/\.(mp4|avi|mov)$/i.test(file.name);
+    if(!allowed){showMessage("Please select an MP4, AVI or MOV video.");return;}
+    state.videoFile=file;
+    $("videoSelected").classList.remove("hidden");$("videoFilename").textContent=file.name;
+    $("videoFilesize").textContent=`${(file.size/1024/1024).toFixed(1)} MB`;
+    $("analyzeVideoButton").disabled=false;
+    const preview=$("videoPreview");preview.src=URL.createObjectURL(file);preview.classList.remove("hidden");
+    showMessage("Video selected. Click Upload & Analyze Video to send it to your backend.");
+  }
+  $("removeVideo").addEventListener("click",()=>{
+    state.videoFile=null;fileInput.value="";$("videoSelected").classList.add("hidden");$("videoPreview").classList.add("hidden");$("videoPreview").removeAttribute("src");$("analyzeVideoButton").disabled=true;showMessage("No video selected.");
+  });
+
+  $("analyzeVideoButton").addEventListener("click",async()=>{
+    if(!state.videoFile)return;
+    const button=$("analyzeVideoButton");button.disabled=true;
+    $("uploadProgress").classList.remove("hidden");setProgress(0,"Preparing upload…");
+    try {
+      const result=await uploadVideo(state.videoFile);
+      if(result && result.analysis){state.video=result.analysis;renderVideo(result);}
+      else await loadLatestVideo();
+      setProgress(100,"Upload/analysis request completed");
+      showMessage("Request completed. Check the analysis results below.");
+      setText("reportVideoStatus","Loaded");
+    } catch(e) {
+      showMessage(`Video upload failed: ${e.message}. Check ENDPOINTS.videoUpload in app.js and match it to your backend upload route.`);
+    } finally {button.disabled=false;}
+  });
+  function setProgress(n,label){$("progressBar").style.width=`${n}%`;$("progressPercent").textContent=`${n}%`;$("progressText").textContent=label;}
+  function uploadVideo(file) {
+    return new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();xhr.open("POST",apiUrl(ENDPOINTS.videoUpload));
+      xhr.upload.onprogress=e=>{if(e.lengthComputable)setProgress(Math.round(e.loaded/e.total*95),"Uploading video…");};
+      xhr.onload=()=>{let data={};try{data=JSON.parse(xhr.responseText);}catch{};if(xhr.status>=200&&xhr.status<300)resolve(data);else reject(new Error(data.detail||`HTTP ${xhr.status}`));};
+      xhr.onerror=()=>reject(new Error("Network error"));
+      const form=new FormData();form.append("file",file,file.name);xhr.send(form);
+    });
+  }
+
+  async function loadLatestVideo() {
+    try {
+      const r=await fetch(apiUrl(ENDPOINTS.latestVideo),{cache:"no-store"});const data=await r.json();
+      if(!r.ok)throw new Error(data.detail||`HTTP ${r.status}`);
+      if(!data.available){state.video=null;renderVideo(null);setText("reportVideoStatus","No saved analysis");return;}
+      state.video=data.analysis;renderVideo(data);setText("reportVideoStatus","Loaded");
+    } catch(e) {showMessage(`Could not load saved video analysis: ${e.message}`);setText("reportVideoStatus","Unavailable");}
+  }
+  $("refreshVideo").addEventListener("click",loadLatestVideo);
+
+  function renderVideo(response) {
+    const a=response?.analysis||response||null;state.video=a;
+    updateVehicleVolumeNote();
+    if(!a){setText("framesProcessed","—");setText("totalDetections","—");setText("roadSegments","—");$("roadResults").innerHTML='<div class="empty-state">No saved video analysis loaded.</div>';return;}
+    setText("framesProcessed",a.frames_processed??"—");
+    const roads=a.roads||[];
+    const total=a.total_detections??a.vehicle_count??roads.reduce((sum,r)=>sum+(Number(r.average_count)||0),0);
+    setText("totalDetections",a.total_detections??a.vehicle_count??(roads.length?fmt(total,1):"—"));
+    setText("roadSegments",roads.length||"—");
+    $("roadResults").replaceChildren();
+    if(!roads.length){const empty=document.createElement("div");empty.className="empty-state";empty.textContent="No road density details were returned."; $("roadResults").appendChild(empty);}
+    roads.forEach(road=>{
+      const card=document.createElement("div");card.className="road-card";
+      const left=document.createElement("b");left.textContent=road.road||"Road segment";
+      const right=document.createElement("b");right.textContent=`${road.density||"Density unavailable"}`;
+      const detail=document.createElement("span");detail.textContent=`Average: ${road.average_count??"—"} • Peak: ${road.max_count??"—"} • Suggested green: ${road.green_seconds??"—"} sec`;
+      card.append(left,right,detail);$("roadResults").appendChild(card);
+    });
+    const classCounts=a.class_counts||a.vehicle_class_counts||a.counts_by_class;
+    if(classCounts&&window.Chart){
+      $("vehicleChartEmpty").classList.add("hidden");if(vehicleChart)vehicleChart.destroy();
+      const entries=Array.isArray(classCounts)?classCounts.map(x=>[x.class||x.name,x.count]):Object.entries(classCounts);
+      vehicleChart=new Chart($("vehicleChart"),{type:"pie",data:{labels:entries.map(x=>x[0]),datasets:[{data:entries.map(x=>Number(x[1])||0),backgroundColor:["#3678f6","#36c5e8","#9b8cff","#f3b44c","#39d6a0","#e879a9"]}]},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:"bottom",labels:{color:"#9bb2ce",font:{size:10}}}}}});
+    } else $("vehicleChartEmpty").classList.remove("hidden");
+    renderOverview();
+  }
+
+  function renderOverview() {
+    const t=state.traffic||{},v=state.video||{};
+    setText("overviewPlace",state.location?.name||"No location selected");
+    setText("overviewCoords",state.location?`${state.location.lat.toFixed(5)}, ${state.location.lon.toFixed(5)}`:"Coordinates will appear here.");
+    setText("overviewSpeed",t.current_speed!=null?`${fmt(t.current_speed,0)} km/h`:"—");
+    setText("overviewCongestion",t.congestion||deriveCongestion(t.speed_ratio!=null?Number(t.speed_ratio):NaN));
+    setText("overviewVehicles",v.total_detections??v.vehicle_count??"—");
+    setText("overviewFrames",v.frames_processed??"—");
+    const trafficText=t.current_speed!=null?`Traffic API reports ${fmt(t.current_speed,0)} km/h current speed and ${t.free_flow_speed!=null?fmt(t.free_flow_speed,0)+" km/h free-flow speed":"no free-flow speed"}. Congestion: ${t.congestion||"not classified"}.`:"Traffic API data is not available for this location.";
+    const videoText=v.frames_processed!=null?` Video analysis processed ${v.frames_processed} frames from ${v.video_name||"the uploaded video"}.`:" No saved video analysis is available.";
+    setText("finalSummary",trafficText+videoText);
+  }
+
+  $("exportReport").addEventListener("click",()=>{
+    const report={project:"NEXUS AI Traffic Intelligence",generated_at:new Date().toISOString(),location:state.location,traffic:state.traffic,video_analysis:state.video};
+    const blob=new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
+    const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="nexus_traffic_report.json";a.click();URL.revokeObjectURL(url);
+  });
+
+  initMaps();
+  // Restore the location/tab after an accidental reload, then retry traffic on Tab 2.
+  if (state.location && insideAP(Number(state.location.lat), Number(state.location.lon))) {
+    const restored = state.location;
+    chooseLocation(Number(restored.lat), Number(restored.lon), restored.name || "Selected location", false);
+    switchTab(["location", "traffic", "video", "overview"].includes(activeTab) ? activeTab : "traffic");
+    if (state.traffic) renderTrafficData(state.traffic);
+    if (activeTab === "traffic") loadTraffic();
+  } else {
+    activeTab = "location"; persistUiState(); switchTab("location");
+  }
+  checkBackend();loadLatestVideo();
+})();
