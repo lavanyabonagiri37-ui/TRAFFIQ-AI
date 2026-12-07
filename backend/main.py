@@ -16,16 +16,28 @@ app = FastAPI(title="NEXUS AI Traffic API", version="1.1.0")
 from vehicle_analysis_api import router as vehicle_analysis_router
 from camera_api import router as camera_router
 
+DEFAULT_CORS_ORIGINS = [
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+    "http://127.0.0.1:5501",
+    "http://localhost:5501",
+    "http://127.0.0.1:3000",
+    "http://localhost:3000",
+]
+extra_cors_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+cors_origins = list(dict.fromkeys([*DEFAULT_CORS_ORIGINS, *extra_cors_origins]))
+cors_origin_regex = (
+    os.getenv("CORS_ORIGIN_REGEX", r"https://.*\.onrender\.com").strip() or None
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5500",
-        "http://localhost:5500",
-        "http://127.0.0.1:5501",
-        "http://localhost:5501",
-        "http://127.0.0.1:3000",
-        "http://localhost:3000",
-    ],
+    allow_origins=cors_origins,
+    allow_origin_regex=cors_origin_regex,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

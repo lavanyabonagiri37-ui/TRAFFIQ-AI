@@ -2,7 +2,20 @@
 (() => {
   "use strict";
 
-  const API_BASE = "https://nexus-ai-traffic-intelligence.onrender.com";
+  function resolveApiBase() {
+    const configured =
+      typeof window.NEXUS_API_BASE === "string" ? window.NEXUS_API_BASE.trim() : "";
+    if (configured) {
+      return configured.replace(/\/+$/, "");
+    }
+    const host = window.location.hostname;
+    if (host === "127.0.0.1" || host === "localhost" || window.location.protocol === "file:") {
+      return "http://127.0.0.1:8000";
+    }
+    return "https://traffiq-ai-backend.onrender.com";
+  }
+
+  const API_BASE = resolveApiBase();
   const ENDPOINTS = {
     health: "/health",
     openapi: "/openapi.json",
@@ -282,7 +295,7 @@
   async function checkBackend() {
     const dot = $("backendStatusDot");
     try {
-      const health = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.health), { cache: "no-store" }, 7000);
+      const health = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.health), { cache: "no-store" }, 45000);
       state.backend.healthy = health?.status === "ok";
       state.backend.tomtomConfigured = Boolean(health?.tomtom_key_configured);
 
@@ -311,7 +324,7 @@
     state.backend.checkedOpenApi = true;
 
     try {
-      const schema = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.openapi), { cache: "no-store" }, 7000);
+      const schema = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.openapi), { cache: "no-store" }, 15000);
       const paths = schema && schema.paths ? Object.keys(schema.paths) : [];
       const uploadCandidate = paths.find(
         (p) =>
@@ -1168,7 +1181,7 @@
       };
       xhr.onerror = () => {
         stopTimer();
-        reject(new Error("Network error — check that the FastAPI backend is running on 127.0.0.1:8000"));
+        reject(new Error(`Network error — could not reach backend (${API_BASE})`));
       };
       xhr.ontimeout = () => {
         stopTimer();

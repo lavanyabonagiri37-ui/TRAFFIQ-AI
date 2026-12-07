@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: traffiq-ai-backend
+    runtime: python
+    plan: free
+    healthCheckPath: /health
+    buildCommand: |
+      set -e
+      mkdir -p /tmp/git-lfs
+      curl -fsSL https://github.com/git-lfs/git-lfs/releases/download/v3.7.1/git-lfs-linux-amd64-v3.7.1.tar.gz | tar -xz -C /tmp/git-lfs
+      LFS_BIN="$(find /tmp/git-lfs -type f -name git-lfs | head -n 1)"
+      export PATH="$(dirname "$LFS_BIN"):$PATH"
+      git lfs install --local
+      git lfs pull -I "models/*,backend/annotated_videos/*"
+      pip install --no-cache-dir --upgrade pip
+      pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch torchvision
+      pip install --no-cache-dir -r backend/requirements.txt
+    startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: TOMTOM_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://traffiq-ai-frontend.onrender.com
+      - key: CORS_ORIGIN_REGEX
+        value: https://.*\.onrender\.com
+
+  - type: web
+    name: traffiq-ai-frontend
+    runtime: static
+    buildCommand: |
+      printf 'window.NEXUS_API_BASE = "%s";\n' "${BACKEND_URL:-https://traffiq-ai-backend.onrender.com}" > frontend/config.js
+    staticPublishPath: frontend
+    envVars:
+      - key: BACKEND_URL
+        value: https://traffiq-ai-backend.onrender.com
