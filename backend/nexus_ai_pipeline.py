@@ -190,7 +190,8 @@ def upload_analysis(payload):
         print(error)
 
 
-UPLOAD_CONFIDENCE = 0.30
+UPLOAD_CONFIDENCE = 0.18
+UPLOAD_IOU = 0.45
 
 # BGR box colors per vehicle class for clear visual distinction on annotated video.
 CLASS_BOX_COLORS = {
@@ -211,6 +212,91 @@ def parse_positive_int_env(name: str, default: int, minimum: int = 1) -> int:
         return max(minimum, int(raw))
     except ValueError:
         return default
+
+
+def parse_float_env(name: str, default: float, minimum: float = 0.01, maximum: float = 1.0) -> float:
+    """Parse a bounded float environment override with a safe fallback."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+        return max(minimum, min(maximum, value))
+    except ValueError:
+        return default
+
+
+def _box_iou(box_a: tuple[int, int, int, int], box_b: tuple[int, int, int, int]) -> float:
+    """Compute intersection-over-union between two xyxy bounding boxes."""
+    x1 = max(box_a[0], box_b[0])
+    y1 = max(box_a[1], box_b[1])
+    x2 = min(box_a[2], box_b[2])
+    y2 = min(box_a[3], box_b[3])
+    inter_w = max(0, x2 - x1)
+    inter_h = max(0, y2 - y1)
+    inter = inter_w * inter_h
+    if inter <= 0:
+        return 0.0
+    area_a = max(0, box_a[2] - box_a[0]) * max(0, box_a[3] - box_a[1])
+    area_b = max(0, box_b[2] - box_b[0]) * max(0, box_b[3] - box_b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
+
+
+class _LightweightIoUTracker:
+    """Assign persistent track IDs across sampled frames without dropping detections."""
+
+    def __init__(self, iou_threshold: float = 0.15, max_age: int = 3) -> None:
+        self.iou_threshold = iou_threshold
+        self.max_age = max_age
+        self._next_id = 1
+        self._tracks: dict[int, dict] = {}
+
+    def assign(self, detections: list[tuple[int, int, int, int, float, str]]) -> list[int]:
+        """Match current frame detections to recent tracks and create IDs for unmatched boxes."""
+        if not detections:
+            for tid in list(self._tracks):
+                self._tracks[tid]["age"] += 1
+                if self._tracks[tid]["age"] > self.max_age:
+                    del self._tracks[tid]
+            return []
+
+        candidates: list[tuple[float, int, int]] = []
+        for det_idx, (x1, y1, x2, y2, _conf, label) in enumerate(detections):
+            det_box = (x1, y1, x2, y2)
+            for tid, state in self._tracks.items():
+                iou = _box_iou(det_box, state["box"])
+                if iou >= self.iou_threshold:
+                    # Prefer matching identical vehicle class on tie-breaks.
+                    score = iou + (0.05 if state["label"] == label else 0.0)
+                    candidates.append((score, det_idx, tid))
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        assigned: dict[int, int] = {}
+        used_tracks: set[int] = set()
+
+        for _score, det_idx, tid in candidates:
+            if det_idx in assigned or tid in used_tracks:
+                continue
+            assigned[det_idx] = tid
+            used_tracks.add(tid)
+
+        for tid in list(self._tracks):
+            if tid not in used_tracks:
+                self._tracks[tid]["age"] += 1
+                if self._tracks[tid]["age"] > self.max_age:
+                    del self._tracks[tid]
+
+        track_ids: list[int] = []
+        for det_idx, (x1, y1, x2, y2, _conf, label) in enumerate(detections):
+            tid = assigned.get(det_idx)
+            if tid is None:
+                tid = self._next_id
+                self._next_id += 1
+            self._tracks[tid] = {"box": (x1, y1, x2, y2), "label": label, "age": 0}
+            track_ids.append(tid)
+
+        return track_ids
 
 
 def analyze_video_file(
@@ -260,6 +346,8 @@ def analyze_video_file(
             min(IMAGE_SIZE, 1280),
             minimum=320,
         )
+        upload_conf = parse_float_env("YOLO_UPLOAD_CONF", UPLOAD_CONFIDENCE, minimum=0.05, maximum=0.95)
+        upload_iou = parse_float_env("YOLO_UPLOAD_IOU", UPLOAD_IOU, minimum=0.10, maximum=0.95)
 
         max_out_width = parse_positive_int_env(
             "UPLOAD_ANNOTATED_MAX_WIDTH",
@@ -273,6 +361,15 @@ def analyze_video_file(
             out_h = max(2, int(round(height * scale)))
         out_w -= out_w % 2
         out_h -= out_h % 2
+
+        proc_max_w = max(infer_size, out_w)
+        proc_w, proc_h = width, height
+        if proc_w > proc_max_w:
+            proc_scale = float(proc_max_w) / proc_w
+            proc_w = proc_max_w
+            proc_h = max(2, int(round(height * proc_scale)))
+        proc_w -= proc_w % 2
+        proc_h -= proc_h % 2
 
         if annotated_output_path is not None:
             annotated_output_path = Path(annotated_output_path)
@@ -290,6 +387,7 @@ def analyze_video_file(
 
         class_counts: dict[str, int] = {}
         track_classes: dict[int, str] = {}
+        tracker = _LightweightIoUTracker()
         frame_timeline: list[dict] = []
         total_detections = 0
         max_in_frame = 0
@@ -310,34 +408,28 @@ def analyze_video_file(
             if not ok:
                 break
 
+            if (proc_w, proc_h) != (width, height):
+                # Downscale oversized (e.g. 4K) frames before YOLO/copy to keep RSS below 512 MB.
+                frame = cv2.resize(frame, (proc_w, proc_h), interpolation=cv2.INTER_LINEAR)
+
             frame_idx += 1
             frames_processed += 1
 
-            results = yolo_model.track(
+            results = yolo_model.predict(
                 frame,
-                tracker="bytetrack.yaml",
-                persist=True,
                 imgsz=infer_size,
-                conf=UPLOAD_CONFIDENCE,
-                iou=0.50,
+                conf=upload_conf,
+                iou=upload_iou,
+                max_det=150,
                 verbose=False,
             )
 
-            frame_detections = 0
-            annotated = frame.copy() if writer is not None else None
-
+            frame_detections_list: list[tuple[int, int, int, int, float, str]] = []
             for result in results:
                 if result.boxes is None:
                     continue
 
-                boxes = result.boxes
-                track_ids = (
-                    boxes.id.int().tolist()
-                    if boxes.id is not None
-                    else [None] * len(boxes)
-                )
-
-                for box, track_id in zip(boxes, track_ids):
+                for box in result.boxes:
                     class_id = int(box.cls[0])
                     if isinstance(yolo_model.names, dict):
                         raw_name = yolo_model.names.get(class_id)
@@ -353,68 +445,85 @@ def analyze_video_file(
                     if label not in VEHICLE_CLASSES:
                         continue
 
-                    frame_detections += 1
-                    total_detections += 1
-                    class_counts[label] = class_counts.get(label, 0) + 1
+                    x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
+                    conf_val = float(box.conf[0])
+                    frame_detections_list.append((x1, y1, x2, y2, conf_val, label))
 
-                    if track_id is not None:
-                        track_classes[int(track_id)] = label
+            del results
+            track_ids = tracker.assign(frame_detections_list)
+            frame_detections = len(frame_detections_list)
 
-                    if annotated is not None:
-                        x1, y1, x2, y2 = map(int, box.xyxy[0].tolist())
-                        conf_val = float(box.conf[0])
-                        color = CLASS_BOX_COLORS.get(label, (246, 120, 54))
-                        thickness = max(2, width // 640)
-                        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, thickness)
+            if writer is not None:
+                # Downscale before copying/drawing so full-resolution buffers are never duplicated.
+                annotated = (
+                    cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+                    if (out_w, out_h) != (proc_w, proc_h)
+                    else frame.copy()
+                )
+            else:
+                annotated = None
+            del frame
 
-                        tag = (
-                            f"#{track_id} {label} {conf_val:.2f}"
-                            if track_id is not None
-                            else f"{label} {conf_val:.2f}"
-                        )
-                        font_scale = max(0.5, width / 1800.0)
-                        (tw, th), baseline = cv2.getTextSize(
-                            tag, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 2
-                        )
-                        text_y = max(y1, th + 10)
-                        cv2.rectangle(
-                            annotated,
-                            (x1, text_y - th - 8),
-                            (x1 + tw + 10, text_y + baseline - 2),
-                            color,
-                            -1,
-                        )
-                        cv2.putText(
-                            annotated,
-                            tag,
-                            (x1 + 5, text_y - 4),
-                            cv2.FONT_HERSHEY_SIMPLEX,
-                            font_scale,
-                            (255, 255, 255),
-                            2,
-                            cv2.LINE_AA,
-                        )
+            scale_x = out_w / proc_w
+            scale_y = out_h / proc_h
+            box_thickness = max(2, out_w // 480)
+            label_thickness = 1 if out_w <= 720 else 2
+            font_scale = max(0.45, out_w / 1400.0)
+
+            for (x1, y1, x2, y2, conf_val, label), track_id in zip(frame_detections_list, track_ids):
+                total_detections += 1
+                class_counts[label] = class_counts.get(label, 0) + 1
+                track_classes[track_id] = label
+
+                if annotated is not None:
+                    dx1 = max(0, min(out_w - 1, int(round(x1 * scale_x))))
+                    dy1 = max(0, min(out_h - 1, int(round(y1 * scale_y))))
+                    dx2 = max(0, min(out_w - 1, int(round(x2 * scale_x))))
+                    dy2 = max(0, min(out_h - 1, int(round(y2 * scale_y))))
+                    color = CLASS_BOX_COLORS.get(label, (246, 120, 54))
+                    cv2.rectangle(annotated, (dx1, dy1), (dx2, dy2), color, box_thickness)
+
+                    tag = f"#{track_id} {label} {conf_val:.2f}"
+                    (tw, th), baseline = cv2.getTextSize(
+                        tag, cv2.FONT_HERSHEY_SIMPLEX, font_scale, label_thickness
+                    )
+                    text_y = max(dy1, th + 8)
+                    cv2.rectangle(
+                        annotated,
+                        (dx1, text_y - th - 6),
+                        (min(out_w - 1, dx1 + tw + 8), min(out_h - 1, text_y + baseline - 1)),
+                        color,
+                        -1,
+                    )
+                    cv2.putText(
+                        annotated,
+                        tag,
+                        (dx1 + 4, text_y - 3),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        font_scale,
+                        (255, 255, 255),
+                        label_thickness,
+                        cv2.LINE_AA,
+                    )
 
             if annotated is not None and writer is not None:
                 hud = (
                     f"Frame: {frame_idx} | In frame: {frame_detections} | "
                     f"Tracked unique: {len(track_classes)}"
                 )
-                hud_scale = max(0.6, width / 1600.0)
-                (hw, hh), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, hud_scale, 2)
-                cv2.rectangle(annotated, (14, 14), (28 + hw, 30 + hh), (15, 27, 45), -1)
+                hud_scale = max(0.50, out_w / 1200.0)
+                (hw, hh), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, hud_scale, label_thickness)
+                cv2.rectangle(annotated, (10, 10), (min(out_w - 1, 22 + hw), 24 + hh), (15, 27, 45), -1)
                 cv2.putText(
                     annotated,
                     hud,
-                    (20, 22 + hh),
+                    (16, 18 + hh),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     hud_scale,
                     (232, 197, 54),
-                    2,
+                    label_thickness,
                     cv2.LINE_AA,
                 )
-                if (out_w, out_h) != (width, height):
-                    annotated = cv2.resize(annotated, (out_w, out_h))
                 writer.write(annotated)
 
             max_in_frame = max(max_in_frame, frame_detections)
@@ -425,7 +534,7 @@ def analyze_video_file(
                     "count": frame_detections,
                 }
             )
-            del results, annotated, frame
+            del annotated
     finally:
         cap.release()
         if writer is not None:
@@ -448,7 +557,7 @@ def analyze_video_file(
         "frames_processed": frames_processed,
         "total_video_frames": total_frames if total_frames > 0 else frames_processed,
         "frame_stride": stride,
-        "confidence_threshold": UPLOAD_CONFIDENCE,
+        "confidence_threshold": upload_conf,
         "total_detections": total_detections,
         "unique_vehicles": len(track_classes) if track_classes else None,
         "unique_class_counts": unique_class_counts if track_classes else None,
