@@ -6,6 +6,7 @@ Uses a separate SQLite table and does not modify TomTom endpoints.
 
 from datetime import datetime, timezone
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from ultralytics import YOLO
 
-from nexus_ai_pipeline import MODEL_PATH, analyze_video_file
+from nexus_ai_pipeline import MODEL_PATH, analyze_video_file, parse_positive_int_env
 
 
 router = APIRouter(
@@ -36,6 +37,22 @@ _model_lock = threading.Lock()
 _yolo_model: YOLO | None = None
 
 
+def configure_torch_threads() -> None:
+    """Limit PyTorch CPU threads on constrained single-vCPU environments."""
+    raw_threads = os.getenv("TORCH_NUM_THREADS", "").strip()
+    is_render = os.getenv("RENDER", "").strip().lower() == "true"
+    if not raw_threads and not is_render:
+        return
+    num_threads = parse_positive_int_env("TORCH_NUM_THREADS", 1, minimum=1)
+    import torch
+
+    torch.set_num_threads(num_threads)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:
+        pass
+
+
 def get_yolo_model() -> YOLO:
     """Lazily load and cache the trained YOLO model without altering weights."""
     global _yolo_model
@@ -43,6 +60,7 @@ def get_yolo_model() -> YOLO:
         if _yolo_model is None:
             if not MODEL_PATH.exists():
                 raise FileNotFoundError(f"Trained YOLO model not found: {MODEL_PATH}")
+            configure_torch_threads()
             _yolo_model = YOLO(str(MODEL_PATH))
         return _yolo_model
 
@@ -192,6 +210,7 @@ async def upload_and_analyze_video(file: UploadFile = File(...)):
     temp_annotated = ANNOTATED_DIR / f"pending_{uuid.uuid4().hex}.webm"
 
     try:
+        max_sampled_frames = parse_positive_int_env("YOLO_MAX_SAMPLED_FRAMES", 40, minimum=1)
         model = await run_in_threadpool(get_yolo_model)
         payload = await run_in_threadpool(
             analyze_video_file,
@@ -199,7 +218,7 @@ async def upload_and_analyze_video(file: UploadFile = File(...)):
             original_name,
             model,
             "uploaded_video",
-            40,
+            max_sampled_frames,
             temp_annotated,
         )
         analysis_id, timestamp = persist_vehicle_analysis(payload)

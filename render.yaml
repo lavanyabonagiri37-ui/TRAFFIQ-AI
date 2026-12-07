@@ -25,6 +25,16 @@ services:
         value: https://traffiq-ai-frontend.onrender.com
       - key: CORS_ORIGIN_REGEX
         value: https://.*\.onrender\.com
+      - key: YOLO_UPLOAD_IMGSZ
+        value: "640"
+      - key: UPLOAD_ANNOTATED_MAX_WIDTH
+        value: "640"
+      - key: YOLO_MAX_SAMPLED_FRAMES
+        value: "12"
+      - key: TORCH_NUM_THREADS
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
 
   - type: web
     name: traffiq-ai-frontend

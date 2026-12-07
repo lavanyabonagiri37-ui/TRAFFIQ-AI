@@ -4,7 +4,9 @@ NEXUS AI - Integrated vehicle detection + road-wise signal timing simulation.
 This is a separate runner; it does not modify vehicle_detection.py.
 """
 
+import gc
 import json
+import os
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from pathlib import Path
@@ -200,6 +202,17 @@ CLASS_BOX_COLORS = {
 }
 
 
+def parse_positive_int_env(name: str, default: int, minimum: int = 1) -> int:
+    """Parse an integer environment override with a safe minimum fallback."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
 def analyze_video_file(
     video_path: Path,
     video_name: str | None = None,
@@ -236,17 +249,27 @@ def analyze_video_file(
         if width <= 0 or height <= 0:
             raise RuntimeError("Video has invalid frame dimensions.")
 
+        sampled_frame_limit = max(1, int(max_sampled_frames))
         stride = (
-            max(1, total_frames // max_sampled_frames)
-            if total_frames > max_sampled_frames
+            max(1, total_frames // sampled_frame_limit)
+            if total_frames > sampled_frame_limit
             else 1
         )
-        infer_size = min(IMAGE_SIZE, 1280)
+        infer_size = parse_positive_int_env(
+            "YOLO_UPLOAD_IMGSZ",
+            min(IMAGE_SIZE, 1280),
+            minimum=320,
+        )
 
+        max_out_width = parse_positive_int_env(
+            "UPLOAD_ANNOTATED_MAX_WIDTH",
+            960,
+            minimum=160,
+        )
         out_w, out_h = width, height
-        if out_w > 960:
-            scale = 960.0 / out_w
-            out_w = 960
+        if out_w > max_out_width:
+            scale = float(max_out_width) / out_w
+            out_w = max_out_width
             out_h = max(2, int(round(height * scale)))
         out_w -= out_w % 2
         out_h -= out_h % 2
@@ -274,6 +297,9 @@ def analyze_video_file(
         frame_idx = 0
 
         while True:
+            if frames_processed >= sampled_frame_limit:
+                break
+
             if frame_idx % stride != 0:
                 if not cap.grab():
                     break
@@ -399,10 +425,12 @@ def analyze_video_file(
                     "count": frame_detections,
                 }
             )
+            del results, annotated, frame
     finally:
         cap.release()
         if writer is not None:
             writer.release()
+        gc.collect()
 
     if frames_processed == 0:
         raise RuntimeError("No video frames could be read from the uploaded file.")

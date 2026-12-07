@@ -1138,6 +1138,20 @@
     setText("progressText", label);
   }
 
+  function formatUploadHttpError(status, detail) {
+    if (detail) return detail;
+    if (status === 502 || status === 503) {
+      return `Server unavailable (HTTP ${status}) — backend may have restarted or exceeded memory limits. Try a shorter or lower-resolution clip.`;
+    }
+    if (status === 504) {
+      return "Gateway timeout (HTTP 504) — server took too long to finish YOLO video analysis. Try a shorter clip.";
+    }
+    if (status >= 500) {
+      return `Backend server error (HTTP ${status}) during YOLO analysis.`;
+    }
+    return `Upload failed (HTTP ${status}).`;
+  }
+
   function uploadVideoToRoute(file, route) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -1153,16 +1167,27 @@
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
           const pct = Math.min(90, Math.round((e.loaded / e.total) * 90));
-          setProgress(pct, "Uploading video…");
+          setProgress(pct, `Uploading video (${pct}%)…`);
         }
       };
       xhr.upload.onload = () => {
         const startedAt = Date.now();
-        setProgress(95, "Running YOLO detection & tracking… (0s)");
+        setProgress(
+          95,
+          "Upload complete — server is analyzing sampled frames with YOLO & ByteTrack… (0s)"
+        );
+        showMessage(
+          `Uploaded "${file.name}". Backend is running YOLO detection, ByteTrack tracking, and annotated video encoding — please keep this tab open.`,
+          "videoMessage"
+        );
         stopTimer();
         elapsedTimer = setInterval(() => {
           const secs = Math.floor((Date.now() - startedAt) / 1000);
-          setProgress(95, `Running YOLO detection & tracking… (${secs}s)`);
+          const phaseMsg =
+            secs >= 20
+              ? `Still analyzing on server (CPU inference + video encoding on free tier can take 1–3 min)… (${secs}s)`
+              : `Upload complete — server is analyzing sampled frames with YOLO & ByteTrack… (${secs}s)`;
+          setProgress(95, phaseMsg);
         }, 1000);
       };
       xhr.onload = () => {
@@ -1176,16 +1201,24 @@
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve(data);
         } else {
-          reject(new Error(data.detail || `HTTP ${xhr.status}`));
+          reject(new Error(formatUploadHttpError(xhr.status, data.detail || data.message)));
         }
       };
       xhr.onerror = () => {
         stopTimer();
-        reject(new Error(`Network error — could not reach backend (${API_BASE})`));
+        reject(
+          new Error(
+            `Connection lost while waiting for ${API_BASE}. The server may have restarted or hit memory limits — try a shorter video clip.`
+          )
+        );
       };
       xhr.ontimeout = () => {
         stopTimer();
-        reject(new Error("Analysis timed out"));
+        reject(
+          new Error(
+            `Video analysis timed out after ${Math.round(xhr.timeout / 1000)}s while waiting for server processing. Try a shorter or lower-resolution video.`
+          )
+        );
       };
       const form = new FormData();
       form.append("file", file, file.name);
