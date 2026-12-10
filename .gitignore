@@ -12,3 +12,9 @@ node_modules/
 
 .DS_Store
 Thumbs.db
+backend/evidence/
+*.db-wal
+*.db-shm
+*.db-journal
+*.tmp
+*.log

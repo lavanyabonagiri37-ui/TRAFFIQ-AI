@@ -1,20 +1,45 @@
 
 import os
 import sqlite3
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import List
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-load_dotenv()
+ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+load_dotenv(ENV_PATH)
 
-app = FastAPI(title="NEXUS AI Traffic API", version="1.1.0")
+from db import initialize_all_tables
+from seed_samples import seed_default_sample_data
+from ws_manager import ws_manager
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    import asyncio
+    ws_manager.bind_loop(asyncio.get_running_loop())
+    initialize_all_tables()
+    seed_default_sample_data()
+    yield
+
+
+app = FastAPI(
+    title="NEXUS AI / TRAFFIQ AI Traffic Intelligence API",
+    version="2.0.0",
+    lifespan=lifespan,
+)
 from vehicle_analysis_api import router as vehicle_analysis_router
 from camera_api import router as camera_router
+from routers.incidents import router as incidents_router
+from routers.safety import router as safety_router
+from routers.emergency import router as emergency_router
+from routers.simulation import router as simulation_router
+from routers.intelligence import router as intelligence_router
 
 DEFAULT_CORS_ORIGINS = [
     "http://127.0.0.1:5500",
@@ -43,7 +68,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-TOMTOM_API_KEY = os.getenv("TOMTOM_API_KEY", "").strip()
+_PLACEHOLDER_TOMTOM_KEYS = {
+    "",
+    "PASTE_YOUR_TOMTOM_API_KEY_HERE",
+    "YOUR_TOMTOM_API_KEY_HERE",
+}
+
+
+def get_tomtom_api_key() -> str:
+    """Return configured TomTom API key, ignoring unreplaced template placeholders."""
+    key = os.getenv("TOMTOM_API_KEY", "").strip()
+    if key in _PLACEHOLDER_TOMTOM_KEYS and os.path.exists(ENV_PATH):
+        load_dotenv(ENV_PATH, override=True)
+        key = os.getenv("TOMTOM_API_KEY", "").strip()
+    if key in _PLACEHOLDER_TOMTOM_KEYS:
+        return ""
+    return key
+
+
+TOMTOM_API_KEY = get_tomtom_api_key()
 TOMTOM_FLOW_URL = (
     "https://api.tomtom.com/traffic/services/4/"
     "flowSegmentData/absolute/10/json"
@@ -84,6 +127,7 @@ def initialize_database():
 
 
 initialize_database()
+initialize_all_tables()
 
 
 def save_traffic_reading(
@@ -143,25 +187,34 @@ def root():
 def health():
     return {
         "status": "ok",
-        "tomtom_key_configured": bool(TOMTOM_API_KEY),
+        "tomtom_key_configured": bool(get_tomtom_api_key()),
         "history_database": "connected",
+        "intelligence_modules": [
+            "accident_intelligence",
+            "near_miss_prediction",
+            "emergency_corridor",
+            "wrong_way_detection",
+            "digital_twin_simulation",
+        ],
+        "websocket_clients": ws_manager.active_count,
     }
 
 
 @app.post("/api/traffic")
 async def get_traffic(request: TrafficRequest):
-    if not TOMTOM_API_KEY:
+    api_key = get_tomtom_api_key()
+    if not api_key:
         raise HTTPException(
             status_code=500,
             detail=(
                 "TomTom API key is not configured. "
-                "Set TOMTOM_API_KEY in your environment."
+                "Paste your actual key into backend/.env (TOMTOM_API_KEY=...) or set TOMTOM_API_KEY in your environment."
             ),
         )
 
     params = {
         "point": f"{request.latitude},{request.longitude}",
-        "key": TOMTOM_API_KEY,
+        "key": api_key,
     }
 
     try:
@@ -349,3 +402,27 @@ def get_traffic_forecast(request: TrafficRequest):
     }
 app.include_router(vehicle_analysis_router)
 app.include_router(camera_router)
+app.include_router(incidents_router)
+app.include_router(safety_router)
+app.include_router(emergency_router)
+app.include_router(simulation_router)
+app.include_router(intelligence_router)
+
+
+@app.websocket("/ws/intelligence")
+async def intelligence_websocket(websocket: WebSocket):
+    await ws_manager.connect(websocket)
+    try:
+        await websocket.send_json({
+            "type": "connected",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "data": {"message": "Connected to TRAFFIQ AI real-time intelligence stream"},
+        })
+        while True:
+            msg = await websocket.receive_text()
+            if msg == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        await ws_manager.disconnect(websocket)
+    except Exception:
+        await ws_manager.disconnect(websocket)

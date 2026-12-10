@@ -1,0 +1,11 @@
+# TRAFFIQ AI / NEXUS AI - Tuned ByteTrack Configuration
+# Calibrated from actual YOLO vehicle_detection_best.pt confidence distributions
+# (11.webm p25=0.403, 18.webm p25=0.214, 17.webm p50=0.193 at imgsz=1280).
+
+tracker_type: bytetrack
+track_high_thresh: 0.25   # Stage-1 association threshold for high-confidence vehicle detections
+track_low_thresh: 0.10    # Stage-2 association threshold for occluded/low-confidence vehicles
+new_track_thresh: 0.25    # Minimum confidence required to initiate a new track ID
+track_buffer: 30          # Base buffer frames (scaled dynamically with sampling stride in code)
+match_thresh: 0.85        # Max assignment cost (1 - IoU <= 0.85 -> IoU >= 0.15) for strided/fast vehicles
+fuse_score: false         # Keep pure IoU matching so 0.25-0.35 conf vehicles pass unconfirmed activation (thresh 0.70)

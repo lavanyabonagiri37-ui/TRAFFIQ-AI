@@ -23,6 +23,7 @@
     history: "/api/traffic/history",
     forecast: "/api/traffic/forecast",
     latestVideo: "/api/vehicle-analysis/latest",
+    videoHistory: "/api/vehicle-analysis/history",
     videoUpload: "/api/vehicle-analysis/upload"
   };
 
@@ -92,7 +93,10 @@
   let speedChart = null;
   let historyChart = null;
   let vehicleChart = null;
+  let vehicleBarChart = null;
+  let trafficDensityChart = null;
   let vehicleTimelineChart = null;
+  let videoHistoryItems = [];
   let showingOriginalPreview = false;
 
   let trafficRequestSeq = 0;
@@ -124,6 +128,18 @@
 
   function apiUrl(path) {
     return `${API_BASE}${path}`;
+  }
+
+  function getDataModeApi() {
+    return window.NEXUS_DATA_MODE || null;
+  }
+
+  function getTabMode(tabId) {
+    return getDataModeApi()?.getMode(tabId) || "auto";
+  }
+
+  function getSampleBundle() {
+    return getDataModeApi()?.SAMPLE_DATA || null;
   }
 
   function insideAP(lat, lon) {
@@ -964,7 +980,39 @@
   }
 
   async function loadTraffic() {
+    const mode = getTabMode("traffic");
+    const sample = getSampleBundle();
+
+    if (mode === "sample" && sample) {
+      if (inFlightTrafficController) {
+        inFlightTrafficController.abort();
+        inFlightTrafficController = null;
+        inFlightTrafficPromise = null;
+        inFlightTrafficKey = null;
+      }
+      trafficRequestSeq += 1;
+      if (!state.location && sample.location) {
+        syncLocationUI(sample.location);
+      }
+      showBanner(
+        "trafficStatusBanner",
+        "Sample Data Mode active — showing predefined Vijayawada demonstration telemetry.",
+        "info"
+      );
+      showBanner("historyStatusBanner", "");
+      renderTrafficData({ ...sample.traffic, fetched_at: new Date().toISOString() });
+      renderHistoryData(sample.history || []);
+      renderForecastData(sample.forecast);
+      return;
+    }
+
     if (!state.location) {
+      if (mode === "auto" && sample) {
+        renderTrafficData({ ...sample.traffic, fetched_at: new Date().toISOString() });
+        renderHistoryData(sample.history || []);
+        renderForecastData(sample.forecast);
+        return;
+      }
       showBanner(
         "trafficStatusBanner",
         "No location selected yet. Choose a road or junction on Tab 1 first.",
@@ -1014,7 +1062,7 @@
           REQUEST_TIMEOUT_MS
         );
 
-        if (seq !== trafficRequestSeq || locationKey(state.location) !== key) return;
+        if (seq !== trafficRequestSeq || locationKey(state.location) !== key || getTabMode("traffic") === "sample") return;
 
         state.traffic = { ...data, fetched_at: new Date().toISOString() };
         persistState();
@@ -1026,9 +1074,19 @@
           loadForecast(loc, seq)
         ]);
       } catch (err) {
-        if (err.isAborted || seq !== trafficRequestSeq) return;
+        if (err.isAborted || seq !== trafficRequestSeq || getTabMode("traffic") === "sample") return;
 
-        if (state.traffic) {
+        if (mode === "auto" && !state.traffic && sample) {
+          showBanner(
+            "trafficStatusBanner",
+            `Live traffic unavailable (${err.message}). Auto mode is displaying sample demonstration data.`,
+            "warn"
+          );
+          renderTrafficData({ ...sample.traffic, fetched_at: new Date().toISOString() });
+          renderHistoryData(sample.history || []);
+          renderForecastData(sample.forecast);
+          setText("reportTrafficStatus", "Sample fallback (auto)");
+        } else if (state.traffic) {
           showBanner(
             "trafficStatusBanner",
             `Refresh failed (${err.message}). Keeping last successful traffic reading.`,
@@ -1254,6 +1312,7 @@
       state.videoAnalysisId = result.analysis_id ?? null;
       persistState();
       renderVideo(result);
+      loadVideoHistoryList();
       setProgress(100, "YOLO analysis completed");
       const idLabel = state.videoAnalysisId != null ? ` (Analysis #${state.videoAnalysisId})` : "";
       showMessage(
@@ -1323,34 +1382,377 @@
     emptyEl?.classList.add("hidden");
     const labels = rows.map((r) => `${Number(r.time_seconds ?? 0).toFixed(1)}s`);
     const values = rows.map((r) => Number(r.count) || 0);
+    const hasNewTracks = rows.some((r) => r.new_tracks != null);
+    const newTrackVals = rows.map((r) => Number(r.new_tracks) || 0);
 
     if (vehicleTimelineChart) {
       vehicleTimelineChart.data.labels = labels;
       vehicleTimelineChart.data.datasets[0].data = values;
+      if (hasNewTracks) {
+        if (vehicleTimelineChart.data.datasets[1]) {
+          vehicleTimelineChart.data.datasets[1].data = newTrackVals;
+        } else {
+          vehicleTimelineChart.data.datasets.push({
+            label: "New track entries",
+            data: newTrackVals,
+            borderColor: "#39d6a0",
+            backgroundColor: "#39d6a022",
+            fill: false,
+            tension: 0.25,
+            pointRadius: 2
+          });
+        }
+      } else if (vehicleTimelineChart.data.datasets.length > 1) {
+        vehicleTimelineChart.data.datasets.splice(1);
+      }
       vehicleTimelineChart.update("none");
       return;
     }
 
     const canvas = $("vehicleTimelineChart");
     if (!canvas) return;
+    const datasets = [
+      {
+        label: "Active tracked vehicles",
+        data: values,
+        borderColor: "#9b8cff",
+        backgroundColor: "#9b8cff22",
+        fill: true,
+        tension: 0.25,
+        pointRadius: 2
+      }
+    ];
+    if (hasNewTracks) {
+      datasets.push({
+        label: "New track entries",
+        data: newTrackVals,
+        borderColor: "#39d6a0",
+        backgroundColor: "#39d6a022",
+        fill: false,
+        tension: 0.25,
+        pointRadius: 2
+      });
+    }
+    const opts = baseChartOptions("Vehicles");
+    opts.plugins.legend = { display: true, labels: { color: "#9bb2ce", font: { size: 10 } } };
     vehicleTimelineChart = new Chart(canvas, {
+      type: "line",
+      data: { labels, datasets },
+      options: opts
+    });
+  }
+
+  const STANDARD_VEHICLE_CLASSES = ["car", "bus", "truck", "motorcycle", "bicycle"];
+  const CLASS_PALETTE = {
+    car: "#3678f6",
+    bus: "#36c5e8",
+    truck: "#9b8cff",
+    motorcycle: "#f3b44c",
+    bicycle: "#39d6a0"
+  };
+
+  function normalizeFiveClasses(countsObj) {
+    const out = { car: 0, bus: 0, truck: 0, motorcycle: 0, bicycle: 0 };
+    if (!countsObj || typeof countsObj !== "object") return out;
+    Object.entries(countsObj).forEach(([k, v]) => {
+      const key = String(k).trim().toLowerCase();
+      if (key in out) out[key] += Number(v) || 0;
+    });
+    return out;
+  }
+
+  function updateVehicleBarChart(distCounts) {
+    const emptyEl = $("vehicleBarEmpty");
+    const tagEl = $("vaBarTotalTag");
+    if (!distCounts || !window.Chart) {
+      emptyEl?.classList.remove("hidden");
+      setText("vaBarTotalTag", "Total: —");
+      return;
+    }
+    const norm = normalizeFiveClasses(distCounts);
+    const vals = STANDARD_VEHICLE_CLASSES.map((c) => norm[c]);
+    const total = vals.reduce((s, x) => s + x, 0);
+    if (total === 0) {
+      emptyEl?.classList.remove("hidden");
+      setText("vaBarTotalTag", "Total: 0");
+      return;
+    }
+    emptyEl?.classList.add("hidden");
+    if (tagEl) tagEl.textContent = `Total: ${total}`;
+    const labels = STANDARD_VEHICLE_CLASSES.map((c) => c.charAt(0).toUpperCase() + c.slice(1));
+    const colors = STANDARD_VEHICLE_CLASSES.map((c) => CLASS_PALETTE[c]);
+
+    if (vehicleBarChart) {
+      vehicleBarChart.data.labels = labels;
+      vehicleBarChart.data.datasets[0].data = vals;
+      vehicleBarChart.update("none");
+      return;
+    }
+    const canvas = $("vehicleBarChart");
+    if (!canvas) return;
+    vehicleBarChart = new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels,
+        datasets: [{ label: "Unique vehicles", data: vals, backgroundColor: colors, borderRadius: 6 }]
+      },
+      options: baseChartOptions("Count")
+    });
+  }
+
+  function updateTrafficDensityChart(densityTimeline, fallbackTimeline) {
+    const emptyEl = $("trafficDensityEmpty");
+    const rows = Array.isArray(densityTimeline) && densityTimeline.length
+      ? densityTimeline
+      : (Array.isArray(fallbackTimeline) ? fallbackTimeline : []);
+    if (!rows.length || !window.Chart) {
+      emptyEl?.classList.remove("hidden");
+      setText("vaDensityTag", "Peak: —");
+      return;
+    }
+    emptyEl?.classList.add("hidden");
+    const labels = rows.map((r) => `${Number(r.time_seconds ?? 0).toFixed(1)}s`);
+    const values = rows.map((r) => Number(r.count) || 0);
+    const peak = Math.max(...values);
+    setText("vaDensityTag", `Peak: ${peak} veh/frame`);
+
+    if (trafficDensityChart) {
+      trafficDensityChart.data.labels = labels;
+      trafficDensityChart.data.datasets[0].data = values;
+      trafficDensityChart.update("none");
+      return;
+    }
+    const canvas = $("trafficDensityChart");
+    if (!canvas) return;
+    const opts = baseChartOptions("Vehicles / Frame");
+    opts.plugins.legend = { display: true, labels: { color: "#9bb2ce", font: { size: 10 } } };
+    opts.plugins.tooltip = {
+      callbacks: {
+        afterLabel: (ctx) => {
+          const row = rows[ctx.dataIndex];
+          return row?.density_level ? `Density: ${row.density_level}` : "";
+        }
+      }
+    };
+    trafficDensityChart = new Chart(canvas, {
       type: "line",
       data: {
         labels,
         datasets: [
           {
-            label: "Vehicles in frame",
+            label: "Traffic density (vehicles in frame)",
             data: values,
-            borderColor: "#9b8cff",
-            backgroundColor: "#9b8cff22",
+            borderColor: "#36c5e8",
+            backgroundColor: "#36c5e824",
             fill: true,
             tension: 0.25,
-            pointRadius: 2
+            pointRadius: 2.5
           }
         ]
       },
-      options: baseChartOptions("Vehicles")
+      options: opts
     });
+  }
+
+  function renderAdvancedVideoAnalytics(a) {
+    const trackerBadge = $("vaTrackerBadge");
+    if (!a) {
+      setText("vaKpiUnique", "—");
+      setText("vaKpiRawDet", "Raw detections: —");
+      setText("vaKpiHeavyLight", "—");
+      setText("vaKpiTwoWheel", "Motorcycles / Bicycles: —");
+      setText("vaKpiFps", "—");
+      setText("vaKpiDuration", "Duration / Frames: —");
+      setText("vaKpiPeak", "—");
+      setText("vaKpiFrag", "Track fragmentation: —");
+      if (trackerBadge) {
+        trackerBadge.textContent = "Tracker: —";
+        trackerBadge.className = "va-tracker-pill";
+      }
+      const tbody = $("vaCategoryTableBody");
+      if (tbody) tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state">No video analysis loaded yet.</div></td></tr>';
+      const detail = $("vaTrackingDetailBox");
+      if (detail) detail.innerHTML = '<div class="empty-state">Tracking metrics will appear after analyzing or loading a video.</div>';
+      updateVehicleBarChart(null);
+      updateTrafficDensityChart(null, null);
+      return;
+    }
+
+    const ts = a.tracking_summary || {};
+    const trackerUsed = a.tracker_used || ts.tracker_used || "legacy_iou";
+    if (trackerBadge) {
+      const isBt = trackerUsed === "bytetrack";
+      trackerBadge.textContent = isBt
+        ? "Tracker: ByteTrack (Kalman + 2-Stage)"
+        : `Tracker: ${trackerUsed}`;
+      trackerBadge.className = `va-tracker-pill${isBt ? "" : " fallback"}`;
+    }
+
+    const uniqueCounts = a.vehicle_distribution || a.unique_class_counts || a.class_counts || {};
+    const rawCounts = a.raw_class_counts || a.class_counts || {};
+    const uNorm = normalizeFiveClasses(uniqueCounts);
+    const rNorm = normalizeFiveClasses(rawCounts);
+    const uniqueSum = a.unique_vehicles != null
+      ? Number(a.unique_vehicles)
+      : Object.values(uNorm).reduce((s, v) => s + v, 0);
+
+    setText("vaKpiUnique", a.unique_vehicles != null ? fmt(a.unique_vehicles, 0) : "Not available");
+    setText("vaKpiRawDet", `Raw detections: ${a.total_detections != null ? fmt(a.total_detections, 0) : "Not available"}`);
+    setText("vaKpiHeavyLight", `${uNorm.car} / ${uNorm.bus} / ${uNorm.truck}`);
+    setText("vaKpiTwoWheel", `Motorcycles: ${uNorm.motorcycle} • Bicycles: ${uNorm.bicycle}`);
+    setText("vaKpiFps", a.average_fps != null ? `${fmt(a.average_fps, 2)} FPS` : "Not available");
+    setText(
+      "vaKpiDuration",
+      `${a.video_duration_seconds != null ? fmt(a.video_duration_seconds, 1) + "s" : "—"} • ${a.frames_processed ?? "—"} frames`
+    );
+
+    if (a.peak_interval) {
+      setText("vaKpiPeak", `${a.peak_interval.vehicle_count} veh @ ${a.peak_interval.time_seconds}s`);
+    } else if (Array.isArray(a.frame_timeline) && a.frame_timeline.length) {
+      const peakPt = a.frame_timeline.reduce((best, cur) => (cur.count > best.count ? cur : best), a.frame_timeline[0]);
+      setText("vaKpiPeak", `${peakPt.count} veh @ ${peakPt.time_seconds}s`);
+    } else {
+      setText("vaKpiPeak", "Not available");
+    }
+
+    setText(
+      "vaKpiFrag",
+      ts.track_fragmentation != null
+        ? `Fragmented: ${ts.track_fragmentation} • Lost: ${ts.lost_tracks ?? 0}`
+        : "Not available (legacy run)"
+    );
+
+    const tbody = $("vaCategoryTableBody");
+    if (tbody) {
+      tbody.innerHTML = STANDARD_VEHICLE_CLASSES.map((cls) => {
+        const uVal = uNorm[cls];
+        const pct = uniqueSum > 0 ? ((uVal / uniqueSum) * 100).toFixed(1) : "0.0";
+        const rVal = rNorm[cls];
+        const label = cls.charAt(0).toUpperCase() + cls.slice(1);
+        return `<tr><td><b>${label}</b></td><td>${uVal}</td><td>${pct}%</td><td>${rVal}</td></tr>`;
+      }).join("");
+    }
+
+    const detail = $("vaTrackingDetailBox");
+    if (detail) {
+      const cs = a.confidence_stats || ts.confidence_stats;
+      const confLine = cs
+        ? `Min ${cs.min} • Mean ${cs.mean} • Median ${cs.median} • Max ${cs.max}`
+        : (a.confidence_threshold != null ? `Threshold ≥ ${a.confidence_threshold}` : "Not available");
+      detail.innerHTML = `
+        <div class="subblock">
+          <small>TRACKING CONTINUITY</small>
+          <p>Engine: <b>${escapeHtml(trackerUsed)}</b> • Avg duration: <b>${ts.average_track_duration_sec ?? "Not available"}s</b> • Avg detections/track: <b>${ts.average_detections_per_track ?? "Not available"}</b></p>
+        </div>
+        <div class="subblock">
+          <small>DETECTION CONFIDENCE SUMMARY</small>
+          <p>${escapeHtml(confLine)}</p>
+        </div>
+        <div class="subblock">
+          <small>CLASS CONSISTENCY &amp; EVALUATION STATUS</small>
+          <p>${escapeHtml(ts.class_consistency_mode || "Per-frame assignment")} • ${escapeHtml(ts.mot_metrics_status || "MOT metrics not evaluated (no ground truth)")}</p>
+        </div>
+      `;
+    }
+
+    updateVehicleBarChart(uNorm);
+    updateTrafficDensityChart(a.density_timeline, a.frame_timeline);
+  }
+
+  async function loadVideoHistoryList() {
+    const sel = $("videoHistorySelect");
+    if (!sel) return;
+    const mode = getTabMode("video");
+    const sample = getSampleBundle();
+    if (mode === "sample" && sample?.videoResponse) {
+      const sv = sample.videoResponse;
+      sel.innerHTML = `<option value="sample">[Sample] — ${escapeHtml(sv.analysis?.video_name || "demo.mp4")} (${sv.analysis?.unique_vehicles ?? "—"} unique • Sample Mode)</option>`;
+      return;
+    }
+    try {
+      const data = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.videoHistory), { cache: "no-store" }, 10000);
+      videoHistoryItems = Array.isArray(data.items) ? data.items : [];
+      if (!videoHistoryItems.length) {
+        if (mode === "auto" && sample?.videoResponse) {
+          const sv = sample.videoResponse;
+          sel.innerHTML = `<option value="sample">[Sample Auto] — ${escapeHtml(sv.analysis?.video_name || "demo.mp4")}</option>`;
+          return;
+        }
+        sel.innerHTML = '<option value="">No saved video analyses yet</option>';
+        return;
+      }
+      sel.innerHTML = videoHistoryItems.map((item, idx) => {
+        const latestTag = idx === 0 ? " [Latest]" : "";
+        const uniq = item.unique_vehicles != null ? `${item.unique_vehicles} unique` : `${item.total_detections ?? "—"} dets`;
+        const trk = item.tracker_used ? ` • ${item.tracker_used}` : "";
+        return `<option value="${item.analysis_id}">#${item.analysis_id}${latestTag} — ${escapeHtml(item.video_name)} (${uniq}${trk})</option>`;
+      }).join("");
+      if (state.videoAnalysisId != null) {
+        sel.value = String(state.videoAnalysisId);
+      }
+    } catch {
+      if (mode === "auto" && sample?.videoResponse) {
+        const sv = sample.videoResponse;
+        sel.innerHTML = `<option value="sample">[Sample Auto] — ${escapeHtml(sv.analysis?.video_name || "demo.mp4")}</option>`;
+      } else {
+        sel.innerHTML = '<option value="">History unavailable (backend offline)</option>';
+      }
+    }
+  }
+
+  async function loadSelectedHistoryVideo() {
+    const sel = $("videoHistorySelect");
+    const chosenId = sel?.value;
+    if (!chosenId) return;
+    if (chosenId === "sample") {
+      const sample = getSampleBundle();
+      if (sample?.videoResponse) {
+        renderVideo(sample.videoResponse);
+        showMessage("Loaded sample video analysis dataset.", "videoMessage");
+      }
+      return;
+    }
+    try {
+      const data = await fetchJsonWithTimeout(
+        apiUrl(`${ENDPOINTS.videoHistory}/${encodeURIComponent(chosenId)}`),
+        { cache: "no-store" },
+        10000
+      );
+      state.video = data.analysis;
+      state.videoCreatedAt = data.created_at || null;
+      state.videoAnalysisId = data.analysis_id ?? null;
+      persistState();
+      renderVideo(data);
+      showMessage(`Loaded historical analysis #${data.analysis_id} (${data.analysis?.video_name || "unknown"}).`, "videoMessage");
+
+      const banner = $("vaComparisonBanner");
+      const latestItem = videoHistoryItems[0];
+      if (banner && latestItem && Number(latestItem.analysis_id) !== Number(data.analysis_id)) {
+        const curUniq = data.analysis?.unique_vehicles ?? "—";
+        const latUniq = latestItem.unique_vehicles ?? "—";
+        banner.textContent = `Viewing historical session #${data.analysis_id} (${data.analysis?.video_name}: ${curUniq} unique vehicles) vs latest #${latestItem.analysis_id} (${latestItem.video_name}: ${latUniq} unique vehicles). Separate videos are never merged.`;
+        banner.className = "banner info";
+      } else if (banner) {
+        banner.className = "banner hidden";
+      }
+    } catch (err) {
+      showMessage(`Could not load analysis #${chosenId}: ${err.message}`, "videoMessage");
+    }
+  }
+
+  function exportCurrentVideoJson() {
+    if (!state.video) return;
+    const blob = new Blob([JSON.stringify({
+      analysis_id: state.videoAnalysisId,
+      created_at: state.videoCreatedAt,
+      analysis: state.video
+    }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `traffiq_video_analysis_${state.videoAnalysisId || "session"}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   function renderClassCountList(classCounts, uniqueTotal) {
@@ -1443,6 +1845,7 @@
       return;
     }
 
+    const totalForPct = counts.reduce((s, x) => s + x, 0);
     const canvas = $("vehicleChart");
     if (!canvas) return;
     vehicleChart = new Chart(canvas, {
@@ -1464,6 +1867,15 @@
           legend: {
             position: "bottom",
             labels: { color: "#9bb2ce", font: { size: 10 } }
+          },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const v = Number(ctx.parsed) || 0;
+                const pct = totalForPct > 0 ? ((v / totalForPct) * 100).toFixed(1) : "0.0";
+                return `${ctx.label}: ${v} (${pct}%)`;
+              }
+            }
           }
         }
       }
@@ -1494,6 +1906,7 @@
       updateVehicleTimelineChart(null);
       renderClassCountList(null, null);
       updateVehicleClassChart(null);
+      renderAdvancedVideoAnalytics(null);
       setText("reportVideoStatus", "Not analyzed yet");
       renderOverview();
       return;
@@ -1574,21 +1987,44 @@
     updateVehicleTimelineChart(a.frame_timeline);
 
     const classCounts =
-      a.unique_class_counts || a.class_counts || a.vehicle_class_counts || a.counts_by_class || null;
+      a.vehicle_distribution || a.unique_class_counts || a.class_counts || a.vehicle_class_counts || a.counts_by_class || null;
     renderClassCountList(classCounts, uniqueTotal);
     updateVehicleClassChart(classCounts);
+    renderAdvancedVideoAnalytics(a);
     setText("reportVideoStatus", `Loaded (${clipName})`);
     renderOverview();
   }
 
   async function loadLatestVideo() {
+    const mode = getTabMode("video");
+    const sample = getSampleBundle();
+    if (mode === "sample" && sample?.videoResponse) {
+      renderVideo(sample.videoResponse);
+      loadVideoHistoryList();
+      showMessage(
+        "Sample Data Mode active — showing predefined YOLO + ByteTrack demonstration analysis.",
+        "videoMessage"
+      );
+      return;
+    }
+
     try {
       const data = await fetchJsonWithTimeout(apiUrl(ENDPOINTS.latestVideo), { cache: "no-store" }, 10000);
+      if (getTabMode("video") === "sample") return;
       if (!data.available) {
         state.video = null;
         state.videoCreatedAt = null;
         state.videoAnalysisId = null;
         persistState();
+        if (mode === "auto" && sample?.videoResponse) {
+          renderVideo(sample.videoResponse);
+          loadVideoHistoryList();
+          showMessage(
+            "No saved live video analysis in database yet. Auto mode is displaying sample YOLO analytics.",
+            "videoMessage"
+          );
+          return;
+        }
         renderVideo(null);
         showMessage(data.message || "No saved video analysis exists in the database yet.", "videoMessage");
         return;
@@ -1598,12 +2034,26 @@
       state.videoAnalysisId = data.analysis_id ?? null;
       persistState();
       renderVideo(data);
+      loadVideoHistoryList();
       const idStr = state.videoAnalysisId != null ? ` #${state.videoAnalysisId}` : "";
       showMessage(
         `Loaded saved analysis${idStr} (${data.analysis?.video_name || "unknown"}).`,
         "videoMessage"
       );
     } catch (err) {
+      if (getTabMode("video") === "sample") return;
+      if (mode === "auto" && !state.video && sample?.videoResponse) {
+        renderVideo(sample.videoResponse);
+        loadVideoHistoryList();
+        showMessage(
+          `Could not reach backend (${err.message}). Auto mode is displaying sample YOLO analytics.`,
+          "videoMessage"
+        );
+        return;
+      }
+      if (mode === "live" && !state.video) {
+        renderVideo(null);
+      }
       if (!state.video) {
         setText("reportVideoStatus", `Unavailable (${err.message})`);
       }
@@ -1612,10 +2062,31 @@
   }
 
   function renderOverview() {
-    const loc = state.location;
-    const t = state.traffic;
-    const v = state.video;
+    const mode = getTabMode("overview");
+    const sample = getSampleBundle();
+    const useSampleAll = mode === "sample" && Boolean(sample);
+    const allowFallback = mode === "auto" && Boolean(sample);
+
+    const loc = useSampleAll ? sample.location : (state.location || (allowFallback ? sample.location : null));
+    const t = useSampleAll ? sample.traffic : (state.traffic || (allowFallback ? sample.traffic : null));
+    const hist = useSampleAll
+      ? (sample.history || [])
+      : (state.history.length ? state.history : (allowFallback ? (sample.history || []) : []));
+    const fc = useSampleAll ? sample.forecast : (state.forecast || (allowFallback ? sample.forecast : null));
+    const v = useSampleAll
+      ? (sample.videoResponse?.analysis || null)
+      : (state.video || (allowFallback ? (sample.videoResponse?.analysis || null) : null));
     const roads = Array.isArray(v?.roads) ? v.roads : [];
+
+    if (loc && overviewMap) {
+      if (overviewMarker) {
+        overviewMarker.setLatLng([loc.lat, loc.lon]);
+      } else {
+        overviewMarker = L.marker([loc.lat, loc.lon]).addTo(overviewMap);
+      }
+      overviewMarker.bindPopup(escapeHtml(loc.name || "Selected location"));
+      overviewMap.setView([loc.lat, loc.lon], 13, { animate: false });
+    }
 
     setText("overviewPlace", loc?.name || "No location selected");
     setText(
@@ -1679,17 +2150,17 @@
 
     setText("finalSummary", trafficSummary);
 
-    if (state.history.length) {
-      const speeds = state.history.map((r) => Number(r.current_speed)).filter(Number.isFinite);
+    if (hist.length) {
+      const speeds = hist.map((r) => Number(r.current_speed)).filter(Number.isFinite);
       const minSpd = speeds.length ? Math.min(...speeds) : NaN;
       const maxSpd = speeds.length ? Math.max(...speeds) : NaN;
       const forecastText =
-        state.forecast?.status === "success" && Array.isArray(state.forecast.forecast) && state.forecast.forecast.length
-          ? ` Forecast: ${state.forecast.forecast.map((f) => `${f.minutes_ahead}m → ${fmt(f.predicted_speed, 1)} km/h (${f.predicted_congestion})`).join(", ")}.`
+        fc?.status === "success" && Array.isArray(fc.forecast) && fc.forecast.length
+          ? ` Forecast: ${fc.forecast.map((f) => `${f.minutes_ahead}m → ${fmt(f.predicted_speed, 1)} km/h (${f.predicted_congestion})`).join(", ")}.`
           : "";
       setText(
         "overviewHistorySummary",
-        `${state.history.length} historical reading(s) saved for this location (range: ${fmt(minSpd, 0)}–${fmt(maxSpd, 0)} km/h).${forecastText}`
+        `${hist.length} historical reading(s) (${useSampleAll ? "sample dataset" : "saved for this location"}, range: ${fmt(minSpd, 0)}–${fmt(maxSpd, 0)} km/h).${forecastText}`
       );
     } else {
       setText("overviewHistorySummary", "No historical speed readings saved for this location yet.");
@@ -1779,6 +2250,9 @@
     $("removeVideo")?.addEventListener("click", clearSelectedVideo);
     $("analyzeVideoButton")?.addEventListener("click", handleAnalyzeVideoClick);
     $("refreshVideo")?.addEventListener("click", loadLatestVideo);
+    $("loadSelectedHistoryBtn")?.addEventListener("click", loadSelectedHistoryVideo);
+    $("refreshVideoHistoryBtn")?.addEventListener("click", loadVideoHistoryList);
+    $("exportVideoJsonBtn")?.addEventListener("click", exportCurrentVideoJson);
     $("toggleSourceVideo")?.addEventListener("click", () => {
       const ann = $("annotatedVideo");
       const raw = $("videoPreview");
@@ -1818,34 +2292,107 @@
       else v.pause();
     });
     $("exportReport")?.addEventListener("click", exportSummaryReport);
+
+    window.addEventListener("nexus:datamodechange", (e) => {
+      const { tabId, mode } = e.detail || {};
+      const sample = getSampleBundle();
+      if (tabId === "location") {
+        if (mode === "sample" && sample?.location) {
+          syncLocationUI(sample.location);
+          const ps = $("placeSearch");
+          if (ps) ps.value = sample.location.name || "";
+          showBanner("locationMessage", "Sample Data Mode active — showing default Vijayawada junction coordinates.", "info");
+        } else {
+          const targetLoc = state.location || (mode === "auto" ? sample?.location : null);
+          syncLocationUI(targetLoc);
+          const ps = $("placeSearch");
+          if (ps) ps.value = targetLoc?.name || "";
+          showBanner("locationMessage", "");
+        }
+      } else if (tabId === "traffic") {
+        loadTraffic();
+      } else if (tabId === "video") {
+        if (mode === "sample") {
+          loadLatestVideo();
+        } else if (mode === "live") {
+          loadLatestVideo();
+          loadVideoHistoryList();
+        } else {
+          if (state.video) {
+            renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
+            loadVideoHistoryList();
+          } else {
+            loadLatestVideo();
+          }
+        }
+      } else if (tabId === "overview") {
+        renderOverview();
+      }
+    });
   }
 
   function init() {
+    getDataModeApi()?.mountSelectors();
     initMaps();
     bindEvents();
 
+    const sample = getSampleBundle();
+    const locMode = getTabMode("location");
+    const trafficMode = getTabMode("traffic");
+    const videoMode = getTabMode("video");
+
+    if (locMode === "sample" && sample?.location) {
+      $("placeSearch").value = sample.location.name || "";
+      syncLocationUI(sample.location);
+      showBanner("locationMessage", "Sample Data Mode active — showing default Vijayawada junction coordinates.", "info");
+    }
+
     if (state.location && insideAP(Number(state.location.lat), Number(state.location.lon))) {
-      $("placeSearch").value = state.location.name || "";
-      syncLocationUI(state.location);
-      if (state.traffic) renderTrafficData(state.traffic);
-      if (state.history.length) renderHistoryData(state.history);
-      if (state.forecast) renderForecastData(state.forecast);
-      if (state.video) renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
+      if (locMode !== "sample") {
+        $("placeSearch").value = state.location.name || "";
+        syncLocationUI(state.location);
+      }
+      if (trafficMode === "sample") {
+        loadTraffic();
+      } else {
+        if (state.traffic) renderTrafficData(state.traffic);
+        if (state.history.length) renderHistoryData(state.history);
+        if (state.forecast) renderForecastData(state.forecast);
+      }
 
       switchTab(state.activeTab);
-      if (state.activeTab === "traffic") {
+      if (trafficMode !== "sample" && state.activeTab === "traffic") {
         loadTraffic();
       }
+      if (videoMode === "sample" || !state.video) {
+        loadLatestVideo();
+      } else {
+        renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
+      }
     } else {
-      state.location = null;
+      state.location = {
+        lat: 16.497,
+        lon: 80.654,
+        name: "Benz Circle, Vijayawada, Andhra Pradesh"
+      };
       state.activeTab = "location";
       persistState();
+      if (locMode !== "sample") {
+        $("placeSearch").value = state.location.name;
+        syncLocationUI(state.location);
+      }
       switchTab("location");
-      if (state.video) renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
+      loadTraffic();
+      if (videoMode !== "sample" && state.video) {
+        renderVideo(state.video, state.videoCreatedAt, state.videoAnalysisId);
+      } else {
+        loadLatestVideo();
+      }
     }
 
     renderOverview();
     checkBackend();
+    loadVideoHistoryList();
   }
 
   init();

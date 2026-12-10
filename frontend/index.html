@@ -7,6 +7,7 @@
   <title>NEXUS AI | Traffic Intelligence</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="command_center.css" />
 </head>
 
 <body>
@@ -24,6 +25,18 @@
       <div class="sidebar-note">
         <span class="live-dot"></span> Andhra Pradesh workspace
       </div>
+
+      <div class="sidebar-label" style="margin-top:20px;">COMMAND CENTER</div>
+      <nav class="cc-nav-section" aria-label="Command Center modules">
+        <button type="button" class="cc-nav-btn" data-cc-page="incidents"><span>Incident Intelligence</span><span class="cc-nav-count" id="ccCountIncidents">0</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="nearmiss"><span>Near-Miss Prediction</span><span class="cc-nav-count" id="ccCountNearMiss">0</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="emergency"><span>Emergency Corridor</span><span class="cc-nav-count" id="ccCountEmergency">0</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="wrongway"><span>Wrong-Way Detection</span><span class="cc-nav-count" id="ccCountWrongWay">0</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="simulation"><span>Digital Twin Sim</span><span class="cc-nav-count" id="ccCountSim">0</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="recommendations"><span>AI Recommendations</span><span class="cc-nav-count" id="ccCountRecs">0</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="history"><span>Incident History</span></button>
+        <button type="button" class="cc-nav-btn" data-cc-page="analytics"><span>Safety Analytics</span></button>
+      </nav>
 
       <div class="sidebar-bottom">
         <div class="side-mini">
@@ -52,11 +65,34 @@
           <h1>Traffic workspace</h1>
           <p>Analyze live road speeds, historical trends, YOLO video detections, and location insights.</p>
         </div>
-        <div class="top-status" id="backendStatusBadge">
-          <span class="live-dot" id="backendStatusDot"></span>
-          <span id="connectionStatus">Checking backend…</span>
+        <div class="topbar-actions">
+          <button type="button" class="theme-toggle-btn" id="themeToggleBtn">☀ Light theme</button>
+          <div class="top-status" id="backendStatusBadge">
+            <span class="live-dot" id="backendStatusDot"></span>
+            <span id="connectionStatus">Checking backend…</span>
+          </div>
         </div>
       </header>
+
+      <div class="cc-live-strip" role="status" aria-live="polite">
+        <div class="cc-live-strip-left">
+          <span class="live-dot warn" id="ccWsDot"></span>
+          <b>TRAFFIQ AI Live Intelligence:</b>
+          <span class="cc-live-msg" id="ccWsMessage">Connecting to WebSocket stream…</span>
+        </div>
+        <button type="button" class="cc-btn-sm" data-cc-page="recommendations">Open AI Center</button>
+      </div>
+
+      <nav class="cc-mobile-nav" aria-label="Command Center mobile navigation">
+        <button type="button" class="cc-nav-btn" data-cc-page="incidents">Incidents</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="nearmiss">Near-Miss</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="emergency">Emergency</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="wrongway">Wrong-Way</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="simulation">Digital Twin</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="recommendations">AI Engine</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="history">History</button>
+        <button type="button" class="cc-nav-btn" data-cc-page="analytics">Analytics</button>
+      </nav>
 
       <nav class="workflow-tabs" aria-label="Traffic workflow tabs">
         <button type="button" class="tab active" data-tab="location">
@@ -286,6 +322,19 @@
           Checking backend video-analysis capabilities…
         </div>
 
+        <div class="panel va-history-bar" id="vaHistoryBar">
+          <div class="va-history-controls">
+            <label for="videoHistorySelect" style="font-size:12px;font-weight:600;color:var(--muted);">Saved Analyses:</label>
+            <select id="videoHistorySelect" class="cc-select" style="min-width:240px;flex:1;">
+              <option value="">Loading saved analyses…</option>
+            </select>
+            <button type="button" id="loadSelectedHistoryBtn" class="secondary small">Load selected</button>
+            <button type="button" id="refreshVideoHistoryBtn" class="secondary small">↻ Refresh list</button>
+          </div>
+          <span class="va-tracker-pill" id="vaTrackerBadge">Tracker: —</span>
+        </div>
+        <div id="vaComparisonBanner" class="banner hidden" role="status"></div>
+
         <div class="video-layout">
           <section class="panel upload-panel">
             <div class="panel-title">
@@ -400,6 +449,101 @@
           </section>
         </div>
 
+        <!-- ROW 1: ANALYTICS KPI CARDS -->
+        <div class="va-kpi-grid" id="vaKpiGrid">
+          <article class="metric-card">
+            <div class="metric-top"><span>Unique Tracked Vehicles</span><span class="metric-icon cyan">▣</span></div>
+            <div class="metric-value" id="vaKpiUnique">—</div>
+            <div class="metric-foot" id="vaKpiRawDet">Raw detections: —</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Cars / Buses / Trucks</span><span class="metric-icon blue">▤</span></div>
+            <div class="metric-value" id="vaKpiHeavyLight">—</div>
+            <div class="metric-foot" id="vaKpiTwoWheel">Motorcycles / Bicycles: —</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Avg Processing FPS</span><span class="metric-icon purple">⚡</span></div>
+            <div class="metric-value" id="vaKpiFps">—</div>
+            <div class="metric-foot" id="vaKpiDuration">Duration / Frames: —</div>
+          </article>
+          <article class="metric-card">
+            <div class="metric-top"><span>Peak Traffic Interval</span><span class="metric-icon amber">▲</span></div>
+            <div class="metric-value" id="vaKpiPeak">—</div>
+            <div class="metric-foot" id="vaKpiFrag">Track fragmentation: —</div>
+          </article>
+        </div>
+
+        <!-- ROW 2 & 3: ADVANCED INTERACTIVE VIDEO ANALYTICS CHARTS -->
+        <div class="cc-grid-2 va-section-block">
+          <article class="panel chart-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Vehicle Count Comparison (Bar)</h3>
+                <p>Unique tracked vehicles per category (consistent with pie chart)</p>
+              </div>
+              <span class="chart-tag" id="vaBarTotalTag">Total: —</span>
+            </div>
+            <div class="chart-canvas-wrap small-chart">
+              <canvas id="vehicleBarChart"></canvas>
+              <div id="vehicleBarEmpty" class="chart-empty-overlay">Run or load a video analysis to view category comparison.</div>
+            </div>
+          </article>
+
+          <article class="panel chart-panel">
+            <div class="panel-title">
+              <div>
+                <h3>Traffic Density Over Time (Line)</h3>
+                <p>Vehicles in frame &amp; congestion level across video timestamps</p>
+              </div>
+              <span class="chart-tag" id="vaDensityTag">Peak: —</span>
+            </div>
+            <div class="chart-canvas-wrap small-chart">
+              <canvas id="trafficDensityChart"></canvas>
+              <div id="trafficDensityEmpty" class="chart-empty-overlay">Traffic density timeline unavailable until analysis runs.</div>
+            </div>
+          </article>
+        </div>
+
+        <!-- ROW 5: DETAILED CATEGORY TABLE, TRACKING METRICS & CONFIDENCE SUMMARY -->
+        <div class="cc-grid-2 va-section-block">
+          <article class="panel">
+            <div class="panel-title">
+              <div>
+                <h3>Vehicle Category Breakdown</h3>
+                <p>Unique tracked vehicle share vs. raw frame detections</p>
+              </div>
+              <button type="button" id="exportVideoJsonBtn" class="secondary small">↓ Export Video JSON</button>
+            </div>
+            <div class="cc-table-wrap">
+              <table class="cc-table">
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Unique Vehicles</th>
+                    <th>Share (%)</th>
+                    <th>Raw Detections</th>
+                  </tr>
+                </thead>
+                <tbody id="vaCategoryTableBody">
+                  <tr><td colspan="4"><div class="empty-state">No video analysis loaded yet.</div></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-title">
+              <div>
+                <h3>Tracking &amp; Detection Confidence Summary</h3>
+                <p>ByteTrack identity continuity &amp; confidence statistics</p>
+              </div>
+            </div>
+            <div id="vaTrackingDetailBox" class="overview-subblocks">
+              <div class="empty-state">Tracking metrics will appear after analyzing or loading a video.</div>
+            </div>
+          </article>
+        </div>
+
         <div class="action-row between">
           <button type="button" class="secondary" data-goto="traffic">← Traffic Results</button>
           <button type="button" class="primary" data-goto="overview">Continue to Location Overview →</button>
@@ -505,6 +649,537 @@
         </div>
       </section>
 
+      <!-- COMMAND CENTER 1: INCIDENT INTELLIGENCE -->
+      <section class="page" id="page-cc-incidents">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">MODULE 01 / INCIDENT INTELLIGENCE</div>
+            <h2>AI Accident &amp; Incident Intelligence</h2>
+            <p>Temporal collision, unexpected stop, erratic movement, overturned vehicle, and obstruction detection. All automated alerts remain <b>suspected</b> until human verification.</p>
+          </div>
+          <button type="button" id="incRefreshBtn" class="secondary">↻ Refresh incidents</button>
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric-card"><div class="metric-top"><span>Total Incidents</span></div><div class="metric-value" id="incStatTotal">0</div><div class="metric-foot">Recorded in SQLite</div></article>
+          <article class="metric-card"><div class="metric-top"><span>Suspected (Pending)</span></div><div class="metric-value" id="incStatSuspected">0</div><div class="metric-foot">Awaiting human verification</div></article>
+          <article class="metric-card"><div class="metric-top"><span>Verified</span></div><div class="metric-value" id="incStatVerified">0</div><div class="metric-foot">Operator confirmed</div></article>
+          <article class="metric-card"><div class="metric-top"><span>High / Critical</span></div><div class="metric-value" id="incStatCritical">0</div><div class="metric-foot">Priority response tier</div></article>
+        </div>
+
+        <div class="panel">
+          <div class="cc-toolbar">
+            <input type="search" id="incFilterSearch" class="cc-input" placeholder="Search incident ID, location, description..." />
+            <select id="incFilterStatus" class="cc-select">
+              <option value="">All statuses</option>
+              <option value="suspected">Suspected</option>
+              <option value="verified">Verified</option>
+              <option value="dismissed">Dismissed</option>
+              <option value="resolved">Resolved</option>
+            </select>
+            <select id="incFilterSeverity" class="cc-select">
+              <option value="">All severities</option>
+              <option value="Critical">Critical</option>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+            <select id="incFilterCategory" class="cc-select">
+              <option value="">All categories</option>
+              <option value="potential_collision">Potential Collision</option>
+              <option value="unexpected_stop">Unexpected Stop</option>
+              <option value="overturned_vehicle_suspected">Overturned Suspected</option>
+              <option value="road_obstruction">Road Obstruction</option>
+              <option value="unusual_movement">Unusual Movement</option>
+            </select>
+          </div>
+
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>ID &amp; Time</th>
+                  <th>Category</th>
+                  <th>Camera &amp; Location</th>
+                  <th>Severity</th>
+                  <th>Confidence</th>
+                  <th>Status</th>
+                  <th>Recommended Response</th>
+                  <th>Evidence</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ccIncidentsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 2: NEAR-MISS PREDICTION -->
+      <section class="page" id="page-cc-nearmiss">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">MODULE 02 / PREDICTIVE SAFETY</div>
+            <h2>Near-Miss Accident Prediction</h2>
+            <p>Calculates Time-to-Collision (TTC), Post-Encroachment Time (PET), trajectory overlap, and braking/swerve conflicts.</p>
+          </div>
+          <button type="button" id="nmRefreshBtn" class="secondary">↻ Refresh near-miss</button>
+        </div>
+
+        <div class="banner info">
+          Calibration notice: TTC and relative velocity are reported as uncalibrated image-space estimates unless camera px/meter calibration is configured in Wrong-Way / Camera Settings.
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric-card"><div class="metric-top"><span>Total Conflicts</span></div><div class="metric-value" id="nmStatTotal">0</div><div class="metric-foot">Tracked near-miss pairs</div></article>
+          <article class="metric-card"><div class="metric-top"><span>High / Critical Risk</span></div><div class="metric-value" id="nmStatCritical">0</div><div class="metric-foot">Risk score &ge; 60</div></article>
+          <article class="metric-card"><div class="metric-top"><span>Pedestrian Conflicts</span></div><div class="metric-value" id="nmStatPed">0</div><div class="metric-foot">Vulnerable road user alerts</div></article>
+        </div>
+
+        <div class="cc-grid-2">
+          <article class="panel">
+            <h3>Risk Distribution</h3>
+            <div class="chart-canvas-wrap small-chart"><canvas id="ccNearMissChart"></canvas></div>
+          </article>
+          <article class="panel">
+            <h3>Vehicle Trajectory Visualization (Latest Conflict)</h3>
+            <canvas id="ccTrajectoryCanvas" class="cc-trajectory-canvas"></canvas>
+          </article>
+        </div>
+
+        <div class="panel" style="margin-bottom:16px;">
+          <h3>High-Risk Road Locations</h3>
+          <div id="ccNearMissHotspots" class="road-results"></div>
+        </div>
+
+        <div class="panel">
+          <div class="cc-toolbar">
+            <select id="nmFilterRisk" class="cc-select">
+              <option value="">All risk levels</option>
+              <option value="Critical Risk">Critical Risk</option>
+              <option value="High Risk">High Risk</option>
+              <option value="Moderate Risk">Moderate Risk</option>
+              <option value="Low Risk">Low Risk</option>
+            </select>
+            <select id="nmFilterType" class="cc-select">
+              <option value="">All interactions</option>
+              <option value="vehicle_vehicle_conflict">Vehicle-Vehicle</option>
+              <option value="pedestrian_vehicle_conflict">Pedestrian-Vehicle</option>
+            </select>
+          </div>
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>Event ID &amp; Time</th>
+                  <th>Interaction</th>
+                  <th>TTC / PET</th>
+                  <th>Rel. Velocity</th>
+                  <th>Overlap</th>
+                  <th>Risk Score</th>
+                  <th>Calibration</th>
+                  <th>Evidence</th>
+                </tr>
+              </thead>
+              <tbody id="ccNearMissTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 3: EMERGENCY VEHICLE MANAGEMENT -->
+      <section class="page" id="page-cc-emergency">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">MODULE 03 / GREEN CORRIDOR</div>
+            <h2>Emergency Vehicle Priority &amp; Green Corridor</h2>
+            <p>Identifies emergency vehicles, evaluates corridor congestion, recommends alternative routes, and simulates signal preemption (never modifies live signals).</p>
+          </div>
+          <button type="button" id="emgRefreshBtn" class="secondary">↻ Refresh corridors</button>
+        </div>
+
+        <div id="ccEmergencyStatusBanner" class="banner info">
+          Safety constraint active: Signal priority actions are strictly simulated recommendations and require emergency verification before activation.
+        </div>
+
+        <div class="cc-grid-2">
+          <article class="panel">
+            <h3>Compute Emergency Green Corridor</h3>
+            <form id="ccEmergencyForm">
+              <div class="cc-form-grid">
+                <div class="cc-field">
+                  <label for="emgVehicleType">Vehicle Type</label>
+                  <select id="emgVehicleType" class="cc-select">
+                    <option value="ambulance">Ambulance</option>
+                    <option value="fire_truck">Fire Engine</option>
+                    <option value="other_emergency">Other Emergency Response</option>
+                  </select>
+                </div>
+                <div class="cc-field">
+                  <label for="emgOriginName">Current Location</label>
+                  <input id="emgOriginName" class="cc-input" value="Benz Circle Eastbound" required />
+                </div>
+                <div class="cc-field">
+                  <label for="emgOriginLat">Origin Lat</label>
+                  <input id="emgOriginLat" class="cc-input" type="number" step="0.0001" value="16.4970" required />
+                </div>
+                <div class="cc-field">
+                  <label for="emgOriginLon">Origin Lon</label>
+                  <input id="emgOriginLon" class="cc-input" type="number" step="0.0001" value="80.6562" required />
+                </div>
+                <div class="cc-field">
+                  <label for="emgDestName">Destination</label>
+                  <input id="emgDestName" class="cc-input" value="GGH Vijayawada Hospital" required />
+                </div>
+                <div class="cc-field">
+                  <label for="emgDestLat">Destination Lat</label>
+                  <input id="emgDestLat" class="cc-input" type="number" step="0.0001" value="16.5125" required />
+                </div>
+                <div class="cc-field">
+                  <label for="emgDestLon">Destination Lon</label>
+                  <input id="emgDestLon" class="cc-input" type="number" step="0.0001" value="80.6358" required />
+                </div>
+              </div>
+              <button type="submit" class="primary">Compute &amp; Recommend Corridor</button>
+            </form>
+            <h4 style="margin-top:16px;">Simulated Signal Priority Recommendations</h4>
+            <div id="ccEmergencySignalRecs" class="road-results"></div>
+          </article>
+
+          <article class="panel">
+            <h3>Recommended Priority Route Map</h3>
+            <div id="ccEmergencyMap" class="cc-map-box"></div>
+          </article>
+        </div>
+
+        <div class="panel">
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>ID &amp; Type</th>
+                  <th>Origin → Destination</th>
+                  <th>Congestion</th>
+                  <th>ETA Comparison</th>
+                  <th>Verification</th>
+                  <th>Priority Status</th>
+                  <th>Map</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="ccEmergencyTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 4: WRONG-WAY DETECTION -->
+      <section class="page" id="page-cc-wrongway">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">MODULE 04 / DIRECTION INTELLIGENCE</div>
+            <h2>Wrong-Way Driving &amp; Dangerous Movement</h2>
+            <p>Multi-frame ByteTrack trajectory direction compliance, stop-line crossing, and camera direction/calibration configuration.</p>
+          </div>
+          <button type="button" id="wwRefreshBtn" class="secondary">↻ Refresh violations</button>
+        </div>
+
+        <div id="wwConfigBanner" class="banner hidden"></div>
+
+        <div class="cc-grid-2">
+          <article class="panel">
+            <h3>Road Direction &amp; Camera Calibration</h3>
+            <form id="wwConfigForm">
+              <div class="cc-form-grid">
+                <div class="cc-field">
+                  <label for="wwCameraSelect">Camera</label>
+                  <select id="wwCameraSelect" class="cc-select"></select>
+                </div>
+                <div class="cc-field">
+                  <label for="wwPermittedAngle">Permitted Direction (deg, 0=N, 90=E)</label>
+                  <input id="wwPermittedAngle" class="cc-input" type="number" min="0" max="359" step="1" value="90" />
+                </div>
+                <div class="cc-field">
+                  <label for="wwToleranceAngle">Wrong-Way Deviation Threshold (deg)</label>
+                  <input id="wwToleranceAngle" class="cc-input" type="number" min="20" max="175" step="1" value="110" />
+                </div>
+                <div class="cc-field">
+                  <label for="wwCalibPxM">Calibration (px/meter, optional)</label>
+                  <input id="wwCalibPxM" class="cc-input" type="number" min="0.1" step="0.1" placeholder="Uncalibrated" />
+                </div>
+              </div>
+              <button type="submit" class="primary">Save Camera Configuration</button>
+            </form>
+          </article>
+
+          <article class="panel">
+            <h3>Repeated Wrong-Way Hotspots</h3>
+            <div id="ccWrongWayHotspots" class="road-results"></div>
+          </article>
+        </div>
+
+        <div class="panel" style="margin-bottom:16px;">
+          <h3>Violation History</h3>
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>Event ID &amp; Time</th>
+                  <th>Violation Type</th>
+                  <th>Track &amp; Frames</th>
+                  <th>Direction Comparison</th>
+                  <th>Severity</th>
+                  <th>Status</th>
+                  <th>Verify</th>
+                </tr>
+              </thead>
+              <tbody id="ccWrongWayTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3>Evidence Gallery</h3>
+          <div id="ccWrongWayGallery" class="cc-evidence-grid"></div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 5: DIGITAL TWIN SIMULATION -->
+      <section class="page" id="page-cc-simulation">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">MODULE 05 / DIGITAL TWIN</div>
+            <h2>AI Traffic Digital Twin &amp; Simulation</h2>
+            <p>Test congestion, road closures, accidents, emergency priority, and adaptive signal strategies in a virtual road network.</p>
+          </div>
+          <span class="cc-badge simulated">SIMULATED ENVIRONMENT — NOT LIVE TRAFFIC</span>
+        </div>
+
+        <div id="simBanner" class="banner info">Configure a scenario and click Run Digital Twin Simulation to compare baseline vs adaptive signal performance.</div>
+
+        <div class="panel" style="margin-bottom:16px;">
+          <form id="ccSimForm">
+            <div class="cc-form-grid">
+              <div class="cc-field">
+                <label for="simScenarioSelect">Scenario Preset</label>
+                <select id="simScenarioSelect" class="cc-select"></select>
+              </div>
+              <div class="cc-field">
+                <label for="simDensityInput">Density Multiplier</label>
+                <input id="simDensityInput" class="cc-input" type="number" min="0.2" max="5" step="0.1" value="1.4" />
+              </div>
+              <div class="cc-field">
+                <label for="simCycleInput">Signal Cycle (sec)</label>
+                <input id="simCycleInput" class="cc-input" type="number" min="45" max="240" step="5" value="90" />
+              </div>
+              <div class="cc-field">
+                <label for="simSplitMode">Signal Split Mode</label>
+                <select id="simSplitMode" class="cc-select">
+                  <option value="proportional">Proportional</option>
+                  <option value="equal">Equal Fixed Split</option>
+                  <option value="adaptive">Adaptive Demand-Weighted</option>
+                  <option value="emergency_preemption">Emergency Preemption</option>
+                </select>
+              </div>
+              <div class="cc-field">
+                <label for="simClosedSegment">Road Closure</label>
+                <select id="simClosedSegment" class="cc-select">
+                  <option value="">None</option>
+                  <option value="AP-VJA-BENZ-E">Benz Circle - MG Road</option>
+                  <option value="AP-VJA-NH16-N">NH-16 Ramavarappadu</option>
+                  <option value="AP-VJA-BANDAR-S">Bandar Road - Patamata</option>
+                </select>
+              </div>
+              <div class="cc-field">
+                <label for="simAccidentSegment">Accident Lane Drop</label>
+                <select id="simAccidentSegment" class="cc-select">
+                  <option value="">None</option>
+                  <option value="AP-VJA-BENZ-E">Benz Circle - MG Road</option>
+                  <option value="AP-VJA-NH16-N">NH-16 Ramavarappadu</option>
+                </select>
+              </div>
+              <div class="cc-field">
+                <label><input type="checkbox" id="simEmergencyToggle" /> Emergency Priority Wave</label>
+              </div>
+            </div>
+            <button type="submit" class="primary">Run Digital Twin Simulation</button>
+          </form>
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric-card"><div class="metric-top"><span>Simulated Density</span></div><div class="metric-value" id="simDensityVal">—</div><div class="metric-foot">Simulated vehicles / km / lane</div></article>
+          <article class="metric-card"><div class="metric-top"><span>Avg Waiting Time</span></div><div class="metric-value" id="simWaitVal">—</div><div class="metric-foot">Simulated intersection delay</div></article>
+          <article class="metric-card"><div class="metric-top"><span>Est. Queue Length</span></div><div class="metric-value" id="simQueueVal">—</div><div class="metric-foot">Simulated queued vehicles</div></article>
+          <article class="metric-card"><div class="metric-top"><span>Avg Travel Time</span></div><div class="metric-value" id="simTravelVal">—</div><div class="metric-foot">Simulated corridor traversal</div></article>
+        </div>
+
+        <div class="cc-grid-2">
+          <article class="panel">
+            <h3>Before vs. After Strategy Comparison</h3>
+            <p id="simDeltaSummary" class="muted">Run a simulation to inspect before-and-after signal comparison.</p>
+            <div class="chart-canvas-wrap small-chart"><canvas id="ccSimCompareChart"></canvas></div>
+          </article>
+          <article class="panel">
+            <h3>Simulation Run History</h3>
+            <div id="ccSimHistoryList" class="history-list"></div>
+          </article>
+        </div>
+
+        <div class="panel">
+          <h3>Intersection Performance (Simulated)</h3>
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>Intersection / Segment</th>
+                  <th>Status</th>
+                  <th>Green</th>
+                  <th>Sim Density</th>
+                  <th>Avg Wait</th>
+                  <th>Queue</th>
+                  <th>Travel Time</th>
+                  <th>LOS</th>
+                </tr>
+              </thead>
+              <tbody id="ccSimIntersectionBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 6: AI RECOMMENDATIONS & UNIFIED PIPELINE -->
+      <section class="page" id="page-cc-recommendations">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">CENTRAL INTELLIGENCE ENGINE</div>
+            <h2>Explainable AI Recommendations &amp; Model Pipeline</h2>
+            <p>Correlates alerts across Modules 1–4, deduplicates events, explains reasoning &amp; evidence, and runs unified video intelligence.</p>
+          </div>
+          <button type="button" id="recRefreshBtn" class="secondary">↻ Refresh AI engine</button>
+        </div>
+
+        <div class="cc-grid-2">
+          <article class="panel">
+            <h3>Run 5-Module AI on Road Video</h3>
+            <div class="cc-form-grid">
+              <div class="cc-field">
+                <label for="ccIntelCameraSelect">Camera Profile</label>
+                <select id="ccIntelCameraSelect" class="cc-select">
+                  <option value="CAM-VJA-01">CAM-VJA-01 (Benz Circle Eastbound)</option>
+                  <option value="CAM-VJA-02">CAM-VJA-02 (NH-16 Ramavarappadu)</option>
+                </select>
+              </div>
+              <div class="cc-field">
+                <label for="ccIntelVideoFile">Road Video File</label>
+                <input id="ccIntelVideoFile" type="file" accept=".mp4,.avi,.mov,.mkv,.webm" class="cc-input" />
+              </div>
+            </div>
+            <button type="button" id="ccIntelUploadBtn" class="primary">Run Full CV Intelligence Pipeline</button>
+            <div id="ccIntelVideoStatus" class="banner hidden" style="margin-top:10px;"></div>
+          </article>
+
+          <article class="panel">
+            <h3>ML Model Status &amp; Scenario Benchmark</h3>
+            <div id="ccMlStatusBox" class="subblock">Loading model status…</div>
+            <button type="button" id="ccMlEvalBtn" class="secondary" style="margin-top:10px;">Run Validation Benchmark</button>
+            <pre id="ccMlEvalOut" style="font-size:11px; max-height:170px; overflow:auto; margin-top:10px;"></pre>
+          </article>
+        </div>
+
+        <div class="panel">
+          <h3>Active Explainable Recommendations</h3>
+          <div id="ccRecList" class="cc-rec-list"></div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 7: UNIFIED INCIDENT HISTORY -->
+      <section class="page" id="page-cc-history">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">AUDIT &amp; ARCHIVE</div>
+            <h2>Unified Safety &amp; Incident History</h2>
+            <p>Combined chronological record across Incidents, Near-Misses, Wrong-Way events, and Emergency Corridors.</p>
+          </div>
+          <button type="button" id="histRefreshBtn" class="secondary">↻ Refresh history</button>
+        </div>
+
+        <div class="panel">
+          <div class="cc-toolbar">
+            <input type="search" id="histSearchInput" class="cc-input" placeholder="Filter by ID, module, location, status..." />
+          </div>
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>Event UID</th>
+                  <th>Module</th>
+                  <th>Summary</th>
+                  <th>Location</th>
+                  <th>Risk / Severity</th>
+                  <th>Status &amp; Timestamp</th>
+                </tr>
+              </thead>
+              <tbody id="ccHistoryTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMMAND CENTER 8: ROAD SAFETY ANALYTICS -->
+      <section class="page" id="page-cc-analytics">
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">CORRIDOR ANALYTICS</div>
+            <h2>Road Safety Analytics</h2>
+            <p>Segment-level risk profiling across configured Andhra Pradesh corridors.</p>
+          </div>
+          <button type="button" id="analyticsRefreshBtn" class="secondary">↻ Refresh analytics</button>
+        </div>
+
+        <div id="ccAnalyticsBanner" class="banner hidden"></div>
+
+        <div class="cc-grid-2">
+          <article class="panel">
+            <h3>Safety Events by Road Segment</h3>
+            <div class="chart-canvas-wrap"><canvas id="ccAnalyticsSegChart"></canvas></div>
+          </article>
+          <article class="panel">
+            <h3>Incidents by Category</h3>
+            <div class="chart-canvas-wrap"><canvas id="ccAnalyticsCatChart"></canvas></div>
+          </article>
+        </div>
+
+        <div class="panel">
+          <h3>Configured Road Segment Safety Matrix</h3>
+          <div class="cc-table-wrap">
+            <table class="cc-table">
+              <thead>
+                <tr>
+                  <th>Segment</th>
+                  <th>Road</th>
+                  <th>Permitted Heading</th>
+                  <th>Incidents</th>
+                  <th>Near-Misses</th>
+                  <th>Wrong-Way</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody id="ccAnalyticsSegmentsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <div id="ccDetailModal" class="cc-modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="cc-modal">
+          <div class="cc-modal-head">
+            <h3 id="ccModalTitle" style="margin:0;">Event Details</h3>
+            <button type="button" id="ccModalClose" class="icon-button" aria-label="Close">×</button>
+          </div>
+          <div id="ccModalBody"></div>
+        </div>
+      </div>
+
       <footer>
         © NEXUS AI Traffic Intelligence
         <span>Research &amp; academic project</span>
@@ -515,7 +1190,9 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="config.js"></script>
+  <script src="data_mode.js"></script>
   <script src="app.js"></script>
+  <script src="command_center.js"></script>
 </body>
 
 </html>

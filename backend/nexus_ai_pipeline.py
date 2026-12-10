@@ -7,6 +7,7 @@ This is a separate runner; it does not modify vehicle_detection.py.
 import gc
 import json
 import os
+import time
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from pathlib import Path
@@ -304,10 +305,12 @@ def analyze_video_file(
     video_name: str | None = None,
     model: YOLO | None = None,
     source: str = "uploaded_video",
-    max_sampled_frames: int = 40,
+    max_sampled_frames: int = 60,
     annotated_output_path: Path | None = None,
+    prefer_bytetrack: bool = True,
 ) -> dict:
-    """Run headless YOLO tracking & detection on an uploaded video and optionally write annotated WebM."""
+    """Run headless YOLO detection + tuned ByteTrack (with IoU fallback) and optionally write annotated WebM."""
+    started_at = time.perf_counter()
     if not MODEL_PATH.exists():
         raise FileNotFoundError(f"Model missing: {MODEL_PATH}")
 
@@ -316,8 +319,6 @@ def analyze_video_file(
         raise FileNotFoundError(f"Video missing: {target_path}")
 
     yolo_model = model if model is not None else YOLO(str(MODEL_PATH))
-    # Reset ByteTrack predictor state so each uploaded video tracks independently from ID 1.
-    yolo_model.predictor = None
 
     cap = cv2.VideoCapture(str(target_path))
     if not cap.isOpened():
@@ -341,6 +342,7 @@ def analyze_video_file(
             if total_frames > sampled_frame_limit
             else 1
         )
+        effective_fps = max(1.0, src_fps / stride)
         infer_size = parse_positive_int_env(
             "YOLO_UPLOAD_IMGSZ",
             min(IMAGE_SIZE, 1280),
@@ -348,6 +350,9 @@ def analyze_video_file(
         )
         upload_conf = parse_float_env("YOLO_UPLOAD_CONF", UPLOAD_CONFIDENCE, minimum=0.05, maximum=0.95)
         upload_iou = parse_float_env("YOLO_UPLOAD_IOU", UPLOAD_IOU, minimum=0.10, maximum=0.95)
+        # Feed low-conf detections (>=0.12) to ByteTrack Stage-2 when ByteTrack is active;
+        # new_track_thresh=0.25 in bytetrack_nexus.yaml still prevents noisy new tracks.
+        det_conf = min(upload_conf, 0.12) if prefer_bytetrack else upload_conf
 
         max_out_width = parse_positive_int_env(
             "UPLOAD_ANNOTATED_MAX_WIDTH",
@@ -374,7 +379,7 @@ def analyze_video_file(
         if annotated_output_path is not None:
             annotated_output_path = Path(annotated_output_path)
             annotated_output_path.parent.mkdir(parents=True, exist_ok=True)
-            out_fps = max(1.0, min(30.0, src_fps / stride))
+            out_fps = max(1.0, min(30.0, effective_fps))
             writer = cv2.VideoWriter(
                 str(annotated_output_path),
                 cv2.VideoWriter_fourcc(*"VP80"),
@@ -385,11 +390,15 @@ def analyze_video_file(
                 writer.release()
                 writer = None
 
-        class_counts: dict[str, int] = {}
-        track_classes: dict[int, str] = {}
-        tracker = _LightweightIoUTracker()
+        from services.tracking_engine import MultiObjectVehicleTracker
+
+        tracker = MultiObjectVehicleTracker(
+            effective_fps=effective_fps,
+            prefer_bytetrack=prefer_bytetrack,
+        )
         frame_timeline: list[dict] = []
-        total_detections = 0
+        density_timeline: list[dict] = []
+        peak_interval: dict | None = None
         max_in_frame = 0
         frames_processed = 0
         frame_idx = 0
@@ -414,11 +423,12 @@ def analyze_video_file(
 
             frame_idx += 1
             frames_processed += 1
+            time_sec = round((frame_idx - 1) / src_fps, 2)
 
             results = yolo_model.predict(
                 frame,
                 imgsz=infer_size,
-                conf=upload_conf,
+                conf=det_conf,
                 iou=upload_iou,
                 max_det=150,
                 verbose=False,
@@ -450,8 +460,8 @@ def analyze_video_file(
                     frame_detections_list.append((x1, y1, x2, y2, conf_val, label))
 
             del results
-            track_ids = tracker.assign(frame_detections_list)
-            frame_detections = len(frame_detections_list)
+            tracked_items = tracker.update(frame_detections_list, frame=frame, time_sec=time_sec)
+            frame_detections = len(tracked_items)
 
             if writer is not None:
                 # Downscale before copying/drawing so full-resolution buffers are never duplicated.
@@ -470,11 +480,7 @@ def analyze_video_file(
             label_thickness = 1 if out_w <= 720 else 2
             font_scale = max(0.45, out_w / 1400.0)
 
-            for (x1, y1, x2, y2, conf_val, label), track_id in zip(frame_detections_list, track_ids):
-                total_detections += 1
-                class_counts[label] = class_counts.get(label, 0) + 1
-                track_classes[track_id] = label
-
+            for x1, y1, x2, y2, conf_val, label, track_id in tracked_items:
                 if annotated is not None:
                     dx1 = max(0, min(out_w - 1, int(round(x1 * scale_x))))
                     dy1 = max(0, min(out_h - 1, int(round(y1 * scale_y))))
@@ -507,9 +513,10 @@ def analyze_video_file(
                     )
 
             if annotated is not None and writer is not None:
+                cur_summary = tracker.get_summary()
                 hud = (
-                    f"Frame: {frame_idx} | In frame: {frame_detections} | "
-                    f"Tracked unique: {len(track_classes)}"
+                    f"Frame: {frame_idx} | Tracked: {frame_detections} | "
+                    f"Unique ({cur_summary['tracker_used']}): {cur_summary['unique_vehicles']}"
                 )
                 hud_scale = max(0.50, out_w / 1200.0)
                 (hw, hh), _ = cv2.getTextSize(hud, cv2.FONT_HERSHEY_SIMPLEX, hud_scale, label_thickness)
@@ -527,13 +534,28 @@ def analyze_video_file(
                 writer.write(annotated)
 
             max_in_frame = max(max_in_frame, frame_detections)
-            frame_timeline.append(
+            d_label = density_label(frame_detections)
+            pt = {
+                "frame": frame_idx,
+                "time_seconds": time_sec,
+                "count": frame_detections,
+                "active_tracks": tracker._last_step_active_tracks,
+                "new_tracks": tracker._last_step_new_tracks,
+            }
+            frame_timeline.append(pt)
+            density_timeline.append(
                 {
-                    "frame": frame_idx,
-                    "time_seconds": round((frame_idx - 1) / src_fps, 2),
-                    "count": frame_detections,
+                    **pt,
+                    "density_level": d_label,
                 }
             )
+            if peak_interval is None or frame_detections > peak_interval["vehicle_count"]:
+                peak_interval = {
+                    "frame": frame_idx,
+                    "time_seconds": time_sec,
+                    "vehicle_count": frame_detections,
+                    "density_level": d_label,
+                }
             del annotated
     finally:
         cap.release()
@@ -544,25 +566,45 @@ def analyze_video_file(
     if frames_processed == 0:
         raise RuntimeError("No video frames could be read from the uploaded file.")
 
-    unique_class_counts: dict[str, int] = {}
-    for cls_label in track_classes.values():
-        unique_class_counts[cls_label] = unique_class_counts.get(cls_label, 0) + 1
+    processing_time = max(1e-4, time.perf_counter() - started_at)
+    tracking_summary = tracker.get_summary()
+    total_detections = tracking_summary["total_tracked_detections"]
+    unique_vehicles = tracking_summary["unique_vehicles"]
+    class_counts = tracking_summary["class_counts"]
+    unique_class_counts = tracking_summary["unique_class_counts"]
 
     avg_per_frame = total_detections / frames_processed
     estimated_green = min(CYCLE_SECONDS - CLEARANCE_SECONDS, MAX_GREEN_SECONDS)
+    video_duration = round((total_frames if total_frames > 0 else frames_processed) / src_fps, 2)
+    vehicle_distribution = {
+        cls_name: int(unique_class_counts.get(cls_name, 0))
+        for cls_name in ("car", "bus", "truck", "motorcycle", "bicycle")
+    }
 
     return {
         "source": source,
         "video_name": video_name or target_path.name,
         "frames_processed": frames_processed,
         "total_video_frames": total_frames if total_frames > 0 else frames_processed,
+        "video_duration_seconds": video_duration,
         "frame_stride": stride,
         "confidence_threshold": upload_conf,
+        "tracker_used": tracking_summary["tracker_used"],
+        "fallback_reason": tracking_summary["fallback_reason"],
+        "tracking_summary": tracking_summary,
+        "confidence_stats": tracking_summary.get("confidence_stats"),
+        "processing_time_sec": round(processing_time, 3),
+        "average_fps": round(frames_processed / processing_time, 2),
+        "total_raw_detections": tracking_summary["total_raw_detections"],
         "total_detections": total_detections,
-        "unique_vehicles": len(track_classes) if track_classes else None,
-        "unique_class_counts": unique_class_counts if track_classes else None,
+        "unique_vehicles": unique_vehicles if unique_vehicles else None,
+        "unique_class_counts": unique_class_counts if unique_class_counts else None,
+        "vehicle_distribution": vehicle_distribution,
+        "raw_class_counts": class_counts,
         "class_counts": class_counts,
         "frame_timeline": frame_timeline,
+        "density_timeline": density_timeline,
+        "peak_interval": peak_interval,
         "annotated_video_ready": writer is not None,
         "road_segmentation_available": False,
         "scene_mode": "single_road_estimate",

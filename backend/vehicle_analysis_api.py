@@ -60,6 +60,12 @@ def get_yolo_model() -> YOLO:
         if _yolo_model is None:
             if not MODEL_PATH.exists():
                 raise FileNotFoundError(f"Trained YOLO model not found: {MODEL_PATH}")
+            if MODEL_PATH.stat().st_size < 1024:
+                head = MODEL_PATH.read_text(encoding="utf-8", errors="ignore")
+                if head.startswith("version https://git-lfs.github.com/spec/v1"):
+                    raise FileNotFoundError(
+                        "Trained YOLO model is an unfetched Git LFS pointer. Run `git lfs pull` to download weights."
+                    )
             configure_torch_threads()
             _yolo_model = YOLO(str(MODEL_PATH))
         return _yolo_model
@@ -77,6 +83,9 @@ class TimelinePoint(BaseModel):
     frame: int = Field(ge=1)
     time_seconds: float = Field(ge=0)
     count: int = Field(ge=0)
+    active_tracks: int | None = Field(default=None, ge=0)
+    new_tracks: int | None = Field(default=None, ge=0)
+    density_level: str | None = None
 
 
 class VehicleAnalysis(BaseModel):
@@ -84,13 +93,25 @@ class VehicleAnalysis(BaseModel):
     video_name: str = "unknown"
     frames_processed: int = Field(ge=0)
     total_video_frames: int | None = Field(default=None, ge=0)
+    video_duration_seconds: float | None = Field(default=None, ge=0)
     frame_stride: int | None = Field(default=None, ge=1)
     confidence_threshold: float | None = Field(default=None, ge=0, le=1)
+    tracker_used: str | None = None
+    fallback_reason: str | None = None
+    tracking_summary: dict | None = None
+    confidence_stats: dict | None = None
+    processing_time_sec: float | None = Field(default=None, ge=0)
+    average_fps: float | None = Field(default=None, ge=0)
+    total_raw_detections: int | None = Field(default=None, ge=0)
     total_detections: int | None = Field(default=None, ge=0)
     unique_vehicles: int | None = Field(default=None, ge=0)
     unique_class_counts: dict[str, int] | None = None
+    vehicle_distribution: dict[str, int] | None = None
+    raw_class_counts: dict[str, int] | None = None
     class_counts: dict[str, int] | None = None
     frame_timeline: list[TimelinePoint] | None = None
+    density_timeline: list[TimelinePoint] | None = None
+    peak_interval: dict | None = None
     annotated_video_ready: bool | None = None
     annotated_video_url: str | None = None
     road_segmentation_available: bool | None = None
@@ -101,7 +122,9 @@ class VehicleAnalysis(BaseModel):
 
 
 def connect_db():
-    conn = sqlite3.connect(DB_PATH)
+    from db import _AutoCloseConnection
+
+    conn = sqlite3.connect(DB_PATH, timeout=15.0, factory=_AutoCloseConnection)
 
     conn.execute("""
         CREATE TABLE IF NOT EXISTS latest_vehicle_analysis (
@@ -210,7 +233,7 @@ async def upload_and_analyze_video(file: UploadFile = File(...)):
     temp_annotated = ANNOTATED_DIR / f"pending_{uuid.uuid4().hex}.webm"
 
     try:
-        max_sampled_frames = parse_positive_int_env("YOLO_MAX_SAMPLED_FRAMES", 40, minimum=1)
+        max_sampled_frames = parse_positive_int_env("YOLO_MAX_SAMPLED_FRAMES", 60, minimum=1)
         model = await run_in_threadpool(get_yolo_model)
         payload = await run_in_threadpool(
             analyze_video_file,
@@ -316,6 +339,89 @@ def latest_vehicle_analysis():
     return {
         "available": True,
         "analysis_id": analysis_id,
+        "created_at": row[1],
+        "annotated_video_url": payload.get("annotated_video_url"),
+        "analysis": payload,
+    }
+
+
+@router.get("/history")
+def list_vehicle_analysis_history():
+    """List saved video analyses (most recent 10) for historical inspection and comparison."""
+    try:
+        with connect_db() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, created_at, payload
+                FROM latest_vehicle_analysis
+                ORDER BY id DESC
+                LIMIT 10
+                """
+            ).fetchall()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not list video analysis history: {exc}",
+        ) from exc
+
+    items = []
+    for row in rows:
+        analysis_id = int(row[0])
+        payload = json.loads(row[2])
+        ann_url = payload.get("annotated_video_url")
+        if (ANNOTATED_DIR / f"{analysis_id}.webm").exists() and not ann_url:
+            ann_url = f"/api/vehicle-analysis/video/{analysis_id}"
+        items.append(
+            {
+                "analysis_id": analysis_id,
+                "created_at": row[1],
+                "video_name": payload.get("video_name", "unknown"),
+                "frames_processed": payload.get("frames_processed", 0),
+                "unique_vehicles": payload.get("unique_vehicles"),
+                "total_detections": payload.get("total_detections"),
+                "tracker_used": payload.get("tracker_used"),
+                "average_fps": payload.get("average_fps"),
+                "video_duration_seconds": payload.get("video_duration_seconds"),
+                "vehicle_distribution": payload.get("vehicle_distribution") or payload.get("unique_class_counts") or payload.get("class_counts"),
+                "peak_interval": payload.get("peak_interval"),
+                "annotated_video_url": ann_url,
+            }
+        )
+    return {"count": len(items), "items": items}
+
+
+@router.get("/history/{analysis_id}")
+def get_vehicle_analysis_by_id(analysis_id: int):
+    """Retrieve a specific historical video analysis payload without mixing sessions."""
+    try:
+        with connect_db() as conn:
+            row = conn.execute(
+                """
+                SELECT id, created_at, payload
+                FROM latest_vehicle_analysis
+                WHERE id = ?
+                """,
+                (analysis_id,),
+            ).fetchone()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Could not load video analysis #{analysis_id}: {exc}",
+        ) from exc
+
+    if not row:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Video analysis #{analysis_id} not found.",
+        )
+
+    payload = json.loads(row[2])
+    if (ANNOTATED_DIR / f"{analysis_id}.webm").exists() and not payload.get("annotated_video_url"):
+        payload["annotated_video_url"] = f"/api/vehicle-analysis/video/{analysis_id}"
+
+    return {
+        "available": True,
+        "analysis_id": int(row[0]),
         "created_at": row[1],
         "annotated_video_url": payload.get("annotated_video_url"),
         "analysis": payload,
