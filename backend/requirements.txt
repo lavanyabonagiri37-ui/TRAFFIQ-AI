@@ -10,3 +10,4 @@ torchvision
 ultralytics
 lap>=0.5.12
 python-multipart
+scikit-learn
