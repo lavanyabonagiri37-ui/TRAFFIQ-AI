@@ -10,13 +10,15 @@
 
 ## 🌐 Live Deployment
 
-| Component | Link |
+## 🌐 Live Deployment Links
+
+| Component | HTTPS Link |
 |---|---|
-| Live Frontend | [Open NEXUS AI Dashboard](https://traffiq-ai-frontend.onrender.com) |
-| Backend API | [Open Backend](https://traffiq-ai-backend.onrender.com) |
-| API Documentation | [Explore API Docs](https://traffiq-ai-backend.onrender.com/docs) |
-| Backend Health | [Check API Status](https://traffiq-ai-backend.onrender.com/health) |
-| GitHub Repository | [View Source Code](https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI) |
+| Live Frontend | https://traffiq-ai-frontend.onrender.com |
+| Backend API | https://traffiq-ai-backend.onrender.com |
+| API Documentation | https://traffiq-ai-backend.onrender.com/docs |
+| Backend Health | https://traffiq-ai-backend.onrender.com/health |
+| GitHub Repository | https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI |
 
 ## 1. Project Overview
 
