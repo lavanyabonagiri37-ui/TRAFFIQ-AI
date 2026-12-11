@@ -2,13 +2,27 @@
 
 **AI-Powered Traffic Monitoring, Vehicle Detection and Intelligent Traffic Analysis**
 
+<p align="center">
+  <a href="https://traffiq-ai-frontend.onrender.com"><strong>🌐 Live Application</strong></a> •
+  <a href="https://traffiq-ai-backend.onrender.com/docs">API Documentation</a> •
+  <a href="https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI">GitHub Repository</a>
+</p>
+
+## 🌐 Live Deployment
+
+| Component | Link |
+|---|---|
+| Live Frontend | [Open NEXUS AI Dashboard](https://traffiq-ai-frontend.onrender.com) |
+| Backend API | [Open Backend](https://traffiq-ai-backend.onrender.com) |
+| API Documentation | [Explore API Docs](https://traffiq-ai-backend.onrender.com/docs) |
+| Backend Health | [Check API Status](https://traffiq-ai-backend.onrender.com/health) |
+| GitHub Repository | [View Source Code](https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI) |
+
 ## 1. Project Overview
 
 NEXUS AI is an AI-powered traffic intelligence system designed to support intelligent road monitoring and traffic analysis in Andhra Pradesh.
 
 The system combines computer vision, vehicle detection, traffic data analysis and interactive mapping to provide insights into road traffic conditions.
-
-It aims to support smarter traffic management through data-driven monitoring and intelligent analysis.
 
 ## 2. Problem Statement
 
@@ -27,8 +41,6 @@ NEXUS AI explores the use of Artificial Intelligence and computer vision to impr
 - **Signal Optimization:** Explore intelligent traffic signal optimization.
 - **Video Analysis:** Upload and analyse road videos for vehicle detection.
 
-*Feature availability depends on the implemented backend, configured APIs and available model files.*
-
 ## 4. Technology Stack
 
 | Category | Technologies |
@@ -41,11 +53,11 @@ NEXUS AI explores the use of Artificial Intelligence and computer vision to impr
 | Data Processing | NumPy, Pandas |
 | Mapping | Leaflet, OpenStreetMap |
 | Traffic Data | METR-LA |
-| Development Tools | VS Code, Google Colab, Git, GitHub |
+| Development Tools | Google Antigravity, Google Colab, Git, GitHub |
 
 ## 5. System Architecture
 
-The project follows a frontend-backend architecture.
+The project follows a frontend-backend architecture:
 
 1. **Frontend:** Provides the interactive map, location search and traffic dashboard.
 2. **Backend:** Handles API requests and traffic-related processing.
@@ -87,18 +99,17 @@ NEXUS_AI/
 ### Prerequisites
 
 - Python 3.10 or compatible version
-- VS Code
 - Git
 - Modern web browser
 
-### Step 1: Clone the repository
+### Step 1: Clone the Repository
 
 ```bash
 git clone https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI.git
 cd TRAFFIQ-AI
 ```
 
-### Step 2: Set up the backend
+### Step 2: Set Up the Backend
 
 ```bash
 cd backend
@@ -119,17 +130,15 @@ pip install -r requirements.txt
 
 Configure required API credentials using a local `.env` file.
 
-Start the backend:
+### Step 3: Start the Backend
 
 ```bash
 uvicorn main:app --reload
 ```
 
-### Step 3: Run the frontend
+### Step 4: Run the Frontend
 
-Open the `frontend/index.html` file using the VS Code Live Server extension.
-
-The frontend communicates with the backend for supported traffic operations.
+Run the frontend using the development server configured for the project.
 
 ## 8. AI and Machine Learning
 
@@ -145,7 +154,15 @@ Traffic-related information is processed to explore vehicle density, movement an
 
 Historical traffic data, including the METR-LA dataset, is part of the project's traffic prediction work.
 
-## 9. Applications
+## 9. API Documentation
+
+The deployed backend provides interactive API documentation:
+
+[Open NEXUS AI API Documentation](https://traffiq-ai-backend.onrender.com/docs)
+
+[Check Backend Health](https://traffiq-ai-backend.onrender.com/health)
+
+## 10. Applications
 
 - Intelligent traffic monitoring
 - Vehicle detection and analysis
@@ -153,7 +170,7 @@ Historical traffic data, including the METR-LA dataset, is part of the project's
 - Smart city traffic management
 - Data-driven transportation planning
 
-## 10. Future Enhancements
+## 11. Future Enhancements
 
 - Real-time CCTV camera integration
 - Live accident and road hazard detection
@@ -162,13 +179,19 @@ Historical traffic data, including the METR-LA dataset, is part of the project's
 - Intelligent traffic signal control
 - Automated traffic incident alerts
 
-## 11. Project Information
+## 12. Project Information
 
-**Project:** NEXUS AI – Traffic Intelligence  
-**Domain:** Artificial Intelligence, Machine Learning and Computer Vision  
-**Focus:** Intelligent Transportation Systems  
-**Repository:** [GitHub – TRAFFIQ AI](https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI)
+| Detail | Information |
+|---|---|
+| Project | NEXUS AI – Traffic Intelligence |
+| Domain | Artificial Intelligence, Machine Learning and Computer Vision |
+| Focus | Intelligent Transportation Systems |
+| Deployment | Render |
+| Source Code | [GitHub Repository](https://github.com/lavanyabonagiri37-ui/TRAFFIQ-AI) |
+| Live Application | [Open Project](https://traffiq-ai-frontend.onrender.com) |
 
 ---
 
-*Developed as an academic AI and Machine Learning project exploring intelligent traffic monitoring and analysis.*
+<p align="center">
+  <strong>NEXUS AI – Intelligent Traffic. Safer Roads. Smarter Cities.</strong>
+</p>
